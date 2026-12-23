@@ -1,0 +1,17 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "librelane-plugin-hybridflow"
+version = "0.1.0"
+description = "Commercial RTL-to-GDS flow for LibreLane"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["librelane==3.0.19"]
+
+[tool.setuptools.packages.find]
+include = ["librelane_plugin_hybridflow*"]
+
+[tool.setuptools.package-data]
+librelane_plugin_hybridflow = ["scripts/*.sdc", "scripts/*/*.tcl", "scripts/*/*.svrf", "scripts/*/*.py"]

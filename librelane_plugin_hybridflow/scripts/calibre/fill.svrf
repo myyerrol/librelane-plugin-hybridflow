@@ -1,0 +1,41 @@
+LAYOUT SYSTEM GDSII
+LAYOUT PATH "@GDS@"
+LAYOUT PRIMARY "@TOP@"
+DRC RESULTS DATABASE "fill.out" ASCII
+DRC SUMMARY REPORT "fill.sum"
+DRC MAXIMUM RESULTS ALL
+
+LAYER MAP 2 DATATYPE 1 2001
+LAYER ACTIVE 2001
+LAYER MAP 41 DATATYPE 1 2015
+LAYER POLY 2015
+LAYER MAP 82 DATATYPE 1 2040
+LAYER M2 2040
+LAYER MAP 83 DATATYPE 1 2049
+LAYER M3 2049
+LAYER MAP 85 DATATYPE 1 2067
+LAYER M5 2067
+LAYER MAP 351 DATATYPE 12 2240
+LAYER CHIPBLK 2240
+LAYER MAP 103 DATATYPE 1 2141
+LAYER TOPMETAL 2141
+
+// ICsprout55 design manual section 3.3.43, dimensions in microns.
+// Keep FEOL dummies outside the standard cell array, including well taps.
+outline = EXTENT DRAWN
+devices = EXTENT (ACTIVE OR POLY)
+aa_grid = RECTANGLES 1 1 0.61 0.61 INSIDE OF LAYER outline
+poly_grid = RECTANGLES 0.92 0.92 0.68 0.68 INSIDE OF LAYER outline
+// The cell GDS contains layer 351/12. Respect both sides of its merged edge.
+keepout = (SIZE CHIPBLK BY 2.51) NOT (SIZE CHIPBLK BY -2.51)
+metal_grid = RECTANGLES 0.22 0.89 0.27 0.27 INSIDE OF LAYER outline
+metal_sites = metal_grid NOT INTERACT keepout
+top_grid = RECTANGLES 1 1 0.55 0.55 INSIDE OF LAYER outline
+top_sites = top_grid NOT INTERACT keepout
+
+fill_aa { aa_grid NOT INTERACT (SIZE devices BY 1.61) }
+fill_poly { poly_grid NOT INTERACT (SIZE devices BY 0.81) }
+fill_m2 { metal_sites NOT INTERACT (SIZE M2 BY 0.32) }
+fill_m3 { metal_sites NOT INTERACT (SIZE M3 BY 0.32) }
+fill_m5 { metal_sites NOT INTERACT (SIZE M5 BY 0.32) }
+fill_top { top_sites NOT INTERACT (SIZE TOPMETAL BY 0.61) }
