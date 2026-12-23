@@ -39,19 +39,23 @@ The [signoff checker](librelane_plugin_hybridflow/steps/checker.py) flags missin
 
 ## Installation
 
-Start in the repository root with Nix and the licensed EDA tools available. The [Nix shell](shell.nix) loads LibreLane from `../../open-eda/librelane` and adds the plugin checkout to `PYTHONPATH`.
+HybridFlow uses the Python environment provided by LibreLane 3.0.19. You can keep the two repositories in separate locations. Start in the HybridFlow repository root with Nix installed and the commercial tools and their licenses available in your shell.
+
+Set `LIBRELANE_ROOT` to the absolute path of your LibreLane 3.0.19 checkout. The directory should contain both `shell.nix` and the `librelane/` Python package.
 
 ```bash
-nix-shell
+export LIBRELANE_ROOT="/path/to/librelane"
+nix-shell "$LIBRELANE_ROOT/shell.nix"
 ```
 
-Inside the shell, check which plugins LibreLane discovered.
+Inside the Nix shell, add the HybridFlow repository root to `PYTHONPATH`. LibreLane scans this path for plugin packages when it starts. Run both commands from the directory containing `librelane_plugin_hybridflow/`.
 
 ```bash
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
 librelane --version
 ```
 
-With LibreLane 3.0.19, the output should include the following entry.
+Check for the following entry in the version output. Keep this shell open for the remaining examples so the plugin and the exported paths stay available.
 
 ```text
 Discovered plugins:
@@ -60,7 +64,7 @@ librelane_plugin_hybridflow -> 0.1.0
 
 ## Quick Start
 
-Choose a LibreLane project and a PDK with a HybridFlow adapter. In the Nix shell, set `PDK_ROOT` to the directory **containing** the PDK, `PDK` to its directory name and `PROJECT` to the directory containing `config.yaml`.
+Choose a LibreLane project and a PDK with a HybridFlow adapter. Set `PDK_ROOT` to the directory **containing** the PDK, `PDK` to its directory name and `PROJECT` to the directory containing `config.yaml`. The adapter supplies the selected technology's cell libraries, timing models, layer maps and verification rules.
 
 ```bash
 export PDK_ROOT="/path/to/pdks"
@@ -68,16 +72,16 @@ export PDK="my_pdk"
 export PROJECT="/path/to/design"
 ```
 
-LibreLane reads the exported `PDK_ROOT` and `PDK` values as defaults for `--pdk-root` and `--pdk`. Bash expands `$PROJECT` in the configuration file path. For a read-only project, follow [Run Outside the Design Directory](#run-outside-the-design-directory).
+With `--manual-pdk`, LibreLane uses the local installation at `$PDK_ROOT/$PDK/`. The exported values provide defaults for `--pdk-root` and `--pdk`. Bash expands `$PROJECT` in the configuration file path. For a read-only project, follow [Run Outside the Design Directory](#run-outside-the-design-directory).
 
-Run the full commercial flow. The tag `baseline` gives this run a stable name so you can inspect it again after running other experiments.
+Run the full commercial flow with the tag `baseline`. LibreLane saves the resolved configuration, logs and numbered step directories under `$PROJECT/runs/baseline/`. Give later experiments distinct tags to compare their timing and physical verification reports against this run.
 
 ```bash
 librelane --manual-pdk --flow Commercial --run-tag baseline \
   "$PROJECT/config.yaml"
 ```
 
-After the flow finishes, open the layout in read-only mode.
+After the flow finishes, use the same tag to open the final GDSII layout in read-only mode. Calibre DESIGNrev loads the layer names, colors and display patterns from the technology files so you can inspect individual layers and routes.
 
 ```bash
 librelane --manual-pdk --flow OpenInCalibre --run-tag baseline "$PROJECT/config.yaml"
@@ -93,15 +97,15 @@ librelane --manual-pdk --flow OpenInCalibre --last-run "$PROJECT/config.yaml"
 
 ### Configure a Design
 
-LibreLane's [`spm` example](https://github.com/librelane/librelane/tree/3.0.19/librelane/examples/spm) implements a 32-bit serial/parallel multiplier. From the HybridFlow repository root, inspect the example in the same LibreLane checkout that the Nix shell uses.
+LibreLane's [`spm` example](https://github.com/librelane/librelane/tree/3.0.19/librelane/examples/spm) implements a 32-bit serial/parallel multiplier. It receives one operand a bit at a time on `x`, reads the other in parallel on `a` and shifts the product out on `y`. You can inspect its configuration and pin assignments directly in the LibreLane checkout selected during [Installation](#installation).
 
 ```bash
-export PROJECT="$PWD/../../open-eda/librelane/librelane/examples/spm"
-cat "$PROJECT/config.yaml"
-cat "$PROJECT/pin_order.cfg"
+export SPM_DIR="$LIBRELANE_ROOT/librelane/examples/spm"
+cat "$SPM_DIR/config.yaml"
+cat "$SPM_DIR/pin_order.cfg"
 ```
 
-The following fields from [`config.yaml`](https://github.com/librelane/librelane/blob/3.0.19/librelane/examples/spm/config.yaml) select the RTL, set a default 10 ns clock and specify separate constraints for implementation and signoff. LibreLane resolves `dir::` paths relative to the design directory.
+The following fields from [`config.yaml`](https://github.com/librelane/librelane/blob/3.0.19/librelane/examples/spm/config.yaml) select the RTL, set a default 10 ns clock and specify separate constraints for implementation and signoff. LibreLane resolves `dir::` paths relative to the design directory. You can move the project as a unit and keep the same references to its sources, constraints and pin assignments.
 
 ```yaml
 DESIGN_NAME: spm
@@ -146,7 +150,7 @@ When porting the flow to a new process, provide the [PDK variables](librelane_pl
 
 ### Run Outside the Design Directory
 
-Create a dedicated directory for one run. LibreLane 3.0.19 accepts `--force-run-dir` as a hidden CLI option and writes directly into the existing directory. Pass the same path when resuming the flow or opening the layout.
+For a read-only design checkout or a shared build workspace, create a dedicated directory for each run. LibreLane 3.0.19 accepts `--force-run-dir` as a hidden CLI option and writes the numbered steps and `final/` directly into that directory. Pass the same path when resuming the flow or opening the layout.
 
 ```bash
 export RUN_DIR="$PWD/results/trial-01"
@@ -157,14 +161,14 @@ librelane --manual-pdk --flow OpenInCalibre --force-run-dir "$RUN_DIR" "$PROJECT
 
 ### Stop and Resume a Run
 
-Stop after Design Compiler to review the synthesized netlist and its quality of results report. The wildcard matches the synthesis step whether or not RTL simulation ran first.
+Stop after Design Compiler to review the synthesized netlist before placement and routing. The quality of results report includes cell count, area and timing estimates. The wildcard matches the synthesis step whether or not RTL simulation ran first.
 
 ```bash
 librelane --manual-pdk --flow Commercial --run-tag review --to DC "$PROJECT/config.yaml"
 cat "$PROJECT"/runs/review/*-dc/qor.rpt
 ```
 
-Resume with the same tag, PDK, standard cell library and extraction settings. LibreLane loads the latest saved `state_out.json` from that run.
+Resume with the same tag, PDK, standard cell library and extraction settings. LibreLane loads the latest saved `state_out.json` from that run. In this example, Innovus starts floorplanning with the netlist produced by Design Compiler.
 
 ```bash
 librelane --manual-pdk --flow Commercial --run-tag review \
@@ -173,7 +177,9 @@ librelane --manual-pdk --flow Commercial --run-tag review \
 
 ### Select a Parasitic Extractor
 
-By default, Calibre xRC extracts parasitics from the filled GDSII and CDL after LVS. Tempus uses RCworst for SS and RCbest for FF. To extract from the Innovus routing checkpoint before dummy fill, start a separate run with `RCX_TOOL=Innovus`.
+By default, Calibre xRC extracts parasitics from the filled GDSII and CDL after LVS. Tempus reads the RCworst SPEF for the slow corner (SS) and the RCbest SPEF for the fast corner (FF). The resulting timing reports and SDF files capture the effect of interconnect resistance and capacitance at each corner.
+
+To extract from the Innovus routing checkpoint before dummy fill, start a separate run with `RCX_TOOL=Innovus`. When comparing this run with `baseline`, account for both the extraction tool and the presence of dummy fill in the layout.
 
 ```bash
 librelane --manual-pdk --flow Commercial --run-tag prefill \
@@ -190,7 +196,9 @@ cat "$RUN_DIR"/*-checker-signoff/signoff.rpt
 python3 -m json.tool "$RUN_DIR/final/metrics.json"
 ```
 
-The report marks failed checks with `FAIL` and diagnostic measurements with `INFO`. Use `resolved.json` to check the configuration that produced the run. The `final/` directory contains the exported files available at the last completed stage.
+The report marks failed checks with `FAIL` and diagnostic measurements with `INFO`. For a timing failure, identify the corner and check type in the report, then open `setup.rpt` or `hold.rpt` in the corresponding Tempus step directory. Use `resolved.json` to confirm the clock period, PDK and standard cell library used for that run.
+
+The `final/` directory contains the exported files available at the last completed stage. A full run includes the following files and directories.
 
 ```text
 final/
