@@ -10,6 +10,12 @@ from .base import SCRIPTS, TIMING, ToolStep, cadence_path
 from .qor import NUMBER, required
 
 
+def coverage_rows(text):
+    """Return check type, total, met, violated and untested counts from Tempus."""
+    return re.findall(r"^\s*([A-Za-z]+(?: \(\w+\))?)\s+(\d+)\s+(\d+) \([^)]+\)"
+                      r"\s+(\d+) \([^)]+\)\s+(\d+) \([^)]+\)", text, re.M)
+
+
 def timing_metrics(directory, output, corner):
     """Use all endpoints in Tempus, independent of the detailed path limit."""
     metrics = {}
@@ -34,8 +40,7 @@ def timing_metrics(directory, output, corner):
         row = required(rf"Check : {field}\s+\S+\s+\S+\s+(\d+)", summary, field)
         metrics[field] = int(row[1])
     coverage = (directory / "coverage.rpt").read_text()
-    rows = re.findall(r"^\s*([A-Za-z]+(?: \(\w+\))?)\s+(\d+)\s+(\d+) \([^)]+\)"
-                      r"\s+(\d+) \([^)]+\)\s+(\d+) \([^)]+\)", coverage, re.M)
+    rows = coverage_rows(coverage)
     if not {"Setup", "Hold"}.issubset({row[0] for row in rows if int(row[1])}):
         raise StepError(f"Missing setup or hold analysis coverage in {corner}")
     for name, count, met, violated, untested in rows:
