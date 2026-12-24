@@ -13,8 +13,8 @@ class LayoutReport:
     verdict: str
     design: str
     source: str
-    tables: dict[str, dict[str, str]]
-    folded: set[str]
+    tables: dict[tuple[str, str], dict[str, str]]
+    folded: set[tuple[str, str]]
 
 
 def difference(a, b):
@@ -37,13 +37,18 @@ def read_tables(path):
     tables = {}
     folded = set()
     in_details = False
+    category = ""
     title = None
     columns = None
     for line in text.splitlines():
         if line in ("<details>", "</details>"):
             in_details = line == "<details>"
             title = None
-        if line.startswith(("## ", "### ")):
+        if line.startswith("## "):
+            category = line.removeprefix("## ")
+            title = category
+            columns = None
+        elif line.startswith("### "):
             title = line.split(" ", 1)[1]
             columns = None
         if not title or not line.startswith("| ") or not line.endswith(" |"):
@@ -51,29 +56,36 @@ def read_tables(path):
         cells = line[2:-2].split(" | ")
         if cells[0] == "---":
             continue
+        key = (category, title)
         if columns is None:
             columns = cells[1:]
-            tables[title] = {}
+            tables[key] = {}
             if in_details:
-                folded.add(title)
+                folded.add(key)
             continue
         if len(cells) != len(columns) + 1:
             raise ValueError(f"Invalid table row in {path} under {title}")
         for column, value in zip(columns, cells[1:]):
             label = cells[0] if len(columns) == 1 else f"{cells[0]} / {column}"
-            tables[title][label] = value
+            tables[key][label] = value
     return LayoutReport(status[1], design[1], source[1], tables, folded)
 
 
-def comparison_table(title, tables, folded):
-    records = [side.get(title, {}) for side in tables]
+def comparison_table(key, tables, folded):
+    category, title = key
+    records = [side.get(key, {}) for side in tables]
     labels = dict.fromkeys(key for record in records for key in record)
     # A rule with zero markers is listed only in the full rule table on that side.
     if title.startswith("Calibre ") and title.endswith(" rules with markers"):
         check = title.removeprefix("Calibre ").removesuffix(" rules with markers")
-        records = [side.get(f"{check} markers", {}) | record for side, record in zip(tables, records)]
+        # Earlier reports kept the complete rule lists under Signoff evidence.
+        for index, side in enumerate(tables):
+            full = side.get((category, f"{check} markers"), side.get(("Signoff evidence", f"{check} markers"), {}))
+            records[index] = full | records[index]
     lines = ["<details>", f"<summary>{title}</summary>", ""] if folded else []
-    lines += [f"## {title}", "", "| Measurement | A | B | B - A |", "| --- | ---: | ---: | ---: |"]
+    if title != category:
+        lines += [f"### {title}", ""]
+    lines += ["| Measurement | A | B | B - A |", "| --- | ---: | ---: | ---: |"]
     for label in labels:
         a, b = (record.get(label, "N/A") for record in records)
         delta = "N/A" if title.endswith("SHA-256") else difference(a, b)
@@ -111,9 +123,15 @@ def write_diff_report(output: Path, snapshots, runs):
 
     tables = [side.tables for side in sides]
     folded = sides[0].folded | sides[1].folded
-    titles = dict.fromkeys(title for side in tables for title in side)
-    for title in sorted(titles, key=lambda name: name in folded):
-        lines += comparison_table(title, tables, title in folded)
+    # Preserve the category of every table, including tables present on only one side.
+    categories = {}
+    for side in tables:
+        for key in side:
+            categories.setdefault(key[0], {})[key] = None
+    for category, keys in categories.items():
+        lines += [f"## {category}", ""]
+        for key in sorted(keys, key=lambda item: item in folded):
+            lines += comparison_table(key, tables, key in folded)
     report = output / "report.md"
     report.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     return report
