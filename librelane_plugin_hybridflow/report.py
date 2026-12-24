@@ -1,4 +1,5 @@
 """Render the standard CommercialSignoff report for every layout."""
+from collections import Counter
 from decimal import Decimal
 import math
 import os
@@ -31,12 +32,12 @@ def measurement(value):
     return str(value).replace("|", r"\|").replace("\n", " ")
 
 
-def table(title, values, *, heading="###", folded=False):
-    """Emit a two-column table with a unique section title for the layout comparison."""
+def table(title, values, *, folded=False):
+    """Table titles are unique within each category of the layout comparison."""
     if not values:
         return []
     lines = ["<details>", f"<summary>{title}</summary>", ""] if folded else []
-    lines += [f"{heading} {title}", "", "| Measurement | Result |", "| --- | ---: |"]
+    lines += [f"### {title}", "", "| Measurement | Result |", "| --- | ---: |"]
     lines.extend(f"| {measurement(key)} | {measurement(value)} |" for key, value in values.items())
     lines.append("")
     if folded:
@@ -63,7 +64,6 @@ def configuration(evidence):
     result = {
         "PDK": config.get("PDK"),
         "Standard cell library": config.get("STD_CELL_LIBRARY"),
-        "Calibre": evidence.calibre,
         "DRC deck": basename(config.get("DRC")),
         "Antenna deck": basename(config.get("ANT")),
         "LVS deck": basename(config.get("LVS")),
@@ -85,7 +85,7 @@ def layout_tables(source, metadata, classic):
         "Routed wire length (µm)": classic.get("route__wirelength"),
         "Instances including physical cells": classic.get("design__instance__count"),
         "Hold buffers": classic.get("design__instance__count__hold_buffer"),
-    }, heading="##")
+    })
     lines += table("Classic configuration", {
         "PDK": metadata.get("PDK"),
         "Standard cell library": metadata.get("STD_CELL_LIBRARY"),
@@ -99,117 +99,105 @@ def layout_tables(source, metadata, classic):
     return lines
 
 
-def rule_tables(evidence):
-    lines = []
-    for check, rules in evidence.rules.items():
-        markers = {f"`{name}`": value for name, value in sorted(rules.items())
-                   if isinstance(value, int) and value > 0}
-        lines += table(f"Calibre {check} rules with markers", markers)
-    if evidence.densities:
-        lines += table("Worst reported density by failing rule", {
-            f"`{name}` (%)": value for name, value in sorted(evidence.densities.items())
-        })
-        lines += ["Minimum rules use the lowest reported window and maximum rules use the highest.", ""]
-    return lines
-
-
-def timing_tables(evidence):
-    lines = ["## Extracted timing", "",
-             "Tempus uses the final Classic SDC. FEP counts failing endpoints. The SDC issue flag "
-             "is 1 when check_timing reports issues.", ""]
-    fields = [
-        ("Constrained clocks", "clocks"), ("SDC issue flag", "sdc_issues"),
-        ("Setup worst slack (ns)", "setup_slack_ns"), ("Hold worst slack (ns)", "hold_slack_ns"),
-        ("Setup TNS (ns)", "setup_tns_ns"), ("Hold TNS (ns)", "hold_tns_ns"),
-        ("Setup violations (FEP)", "setup_violations"), ("Hold violations (FEP)", "hold_violations"),
-        ("Annotated nets", "annotated_nets"), ("Total nets", "total_nets"),
-        ("Max transition violations", "max_transition"),
-        ("Max capacitance violations", "max_capacitance"),
-        ("Max fanout violations", "max_fanout"),
-        ("Unconstrained paths, all endpoints", "unconstrained_paths"),
-        ("Unconstrained data paths", "unconstrained_data_paths"),
-        ("Violated timing checks", "checks_violated"),
-        ("Untested checks excluding pulse width", "checks_untested"),
-        ("Untested pulse widths", "pulse_width_untested"),
-    ]
-    for corner, rc in CORNERS:
-        data = {"Extracted SPEF nets": evidence.metrics.get(f"{rc}_nets")}
-        data.update({name: evidence.metrics.get(f"{corner}_{key}") for name, key in fields})
-        lines += table(f"Tempus {corner} / xRC {rc}", data)
-    return lines
-
-
-def audit_tables(evidence):
-    lines = ["## Signoff evidence", ""]
-    hashes = {f"`{name}`": value for name, value in sorted(evidence.hashes.items())}
-    lines += table("Classic input SHA-256", hashes or {"GDS": evidence.metrics.get("classic_gds_sha256")})
-
-    record = dict(evidence.metrics)
-    for key, (status, checked) in evidence.checks.items():
-        record[key] = f"{status} · {checked}"
-    lines += ["PASS, FAIL and INFO come from `signoff.rpt`. The checker reports the all-endpoint "
-              "path count and untested pulse widths as information.", ""]
-    lines += table("Checker record", {f"`{key}`": value for key, value in sorted(record.items())}, folded=True)
-    for check, rules in evidence.rules.items():
-        lines += table(f"{check} markers", {f"`{name}`": value for name, value in sorted(rules.items())},
-                       folded=True)
-    for title, rows in evidence.appendices.items():
-        lines += table(title, rows, folded=True)
+def decision_tables(evidence):
+    failed = sorted(key for key, (status, _) in evidence.checks.items() if status == "FAIL")
+    lines = table("Commercial signoff decision", {
+        "Verdict": verdict(evidence.metrics.get("signoff_passed")),
+        "Failed signoff checks": evidence.metrics.get("signoff_failure_count"),
+        "Failed checker entries": (", ".join(failed) or "None") if evidence.checks else None,
+    })
     lines += [
+        "### Results by category", "",
+        "| Category | Recorded metrics | Checks | PASS | FAIL | INFO |",
+        "| --- | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for name, section in evidence.categories.items():
+        keys = section.metric_keys
+        recorded = sum(key in evidence.metrics for key in keys)
+        counts = Counter(evidence.checks[key][0] for key in keys if key in evidence.checks)
+        lines.append(f"| {name} | {recorded} | {sum(counts.values())} | {counts['PASS']} "
+                     f"| {counts['FAIL']} | {counts['INFO']} |")
+    totals = Counter(status for status, _ in evidence.checks.values())
+    lines += [
+        f"| Total | {len(evidence.metrics)} | {len(evidence.checks)} | {totals['PASS']} "
+        f"| {totals['FAIL']} | {totals['INFO']} |", "",
+        "Counts cover the recorded metrics and checker entries. Zero entries indicate no recorded "
+        "results for that column. N/A marks unavailable measurements. NOT EXECUTED identifies rules "
+        "explicitly skipped by Calibre.", "",
+    ]
+    return lines
+
+
+def metric_table(evidence, keys):
+    """Preserve the measured value and the exact value evaluated by the checker."""
+    lines = [
+        "<details>", "<summary>Metrics and checker decisions</summary>", "",
+        "### Metrics and checker decisions", "",
+        "| Metric | Recorded value | Checker status | Checked value |",
+        "| --- | ---: | --- | ---: |",
+    ]
+    for key in keys:
+        value = evidence.metrics.get(key)
+        recorded = str(value) if isinstance(value, bool) else measurement(value)
+        status, checked = evidence.checks.get(key, ("N/A", None))
+        lines.append(f"| `{measurement(key)}` | {recorded} | {status} | {measurement(checked)} |")
+    return lines + ["", "</details>", ""]
+
+
+def category_tables(evidence, snapshot, metadata, classic):
+    lines = []
+    for category, section in evidence.categories.items():
+        lines += [f"## {category}", ""]
+        if section is evidence.summary:
+            lines += decision_tables(evidence)
+            lines += comparison(classic, evidence.metrics)
+        elif section is evidence.inputs:
+            lines += layout_tables(snapshot, metadata, classic)
+            lines += table("Commercial configuration", configuration(evidence))
+            hashes = {f"`{name}`": value for name, value in sorted(evidence.hashes.items())}
+            lines += table("Classic input SHA-256", hashes or {"GDS": evidence.metrics.get("classic_gds_sha256")})
+        elif category == "Calibre LVS":
+            lines += ["Signoff requires the original LVS comparison to pass. Device LVS excludes only empty "
+                      "supply-only instances from the CDL copy. With zero exclusions it reuses original LVS and ERC.", ""]
+        elif category == "Calibre ERC":
+            lines += ["PATHCHK counts describe connectivity operations. ERC violations come from RuleCheck results.", ""]
+        elif category.startswith("Calibre xRC"):
+            lines += ["PDB totals cover the extraction database. The timing SPEF excludes VDD and VSS. "
+                      "Compare the timing SPEF net count with Tempus annotation for this corner.", ""]
+        elif category.startswith("Tempus STA"):
+            lines += ["WNS and TNS use the units reported for each check. FEP counts failing endpoints. "
+                      "The SDC issue flag is 1 when check_timing reports issues.", ""]
+        for title, rows in section.tables.items():
+            lines += table(title, rows)
+        lines += metric_table(evidence, section.metric_keys)
+        for title, rows in section.appendices.items():
+            lines += table(title, rows, folded=True)
+    return lines
+
+
+def evidence_index():
+    return [
+        "## Evidence index", "",
         "<details>", "<summary>Original evidence in each commercial run</summary>", "",
         "| Step | Files |", "| --- | --- |",
         "| Classic import | `inputs.json` |",
         "| Calibre DRC | `drc_CAL.SUM`, `drc_CAL.OUT` and density logs |",
         "| Calibre antenna | `antenna_CAL.SUM` and `antenna_CAL.OUT` |",
-        "| Calibre LVS | `lvs.rep`, `erc.summary` and `erc.results` |",
+        "| Calibre LVS and ERC | `v2lvs.log`, `lvs.rep`, `erc.summary` and `erc.results` |",
         "| Device LVS | `excluded-instances.rpt` and the comparison reports when cells were excluded |",
-        "| Calibre xRC | `RCworst/` and `RCbest/` contain extraction LVS, ERC and SPEF files |",
+        "| Calibre xRC | `RCworst/` and `RCbest/` contain LVS, ERC, `pdb.log`, `fmt.log` and SPEF files |",
         "| Tempus SS and FF | `signoff.sdc`, `check.rpt`, `clocks.rpt`, `parasitics.rpt`, "
         "`setup.rpt`, `hold.rpt`, `summary.rpt`, `constraints.rpt`, `coverage.rpt`, "
         "`untested.rpt`, `unconstrained.rpt`, `unconstrained_data.rpt` and SDF |",
         "| Signoff decision | `signoff.rpt` and `final/metrics.json` |",
         "", "</details>", "",
     ]
-    return lines
-
-
-def commercial_tables(evidence):
-    metrics = evidence.metrics
-    failed = sorted(key for key, (status, _) in evidence.checks.items() if status == "FAIL")
-    lines = table("Commercial signoff decision", {
-        "Verdict": verdict(metrics.get("signoff_passed")),
-        "Failed signoff checks": metrics.get("signoff_failure_count"),
-        "Failed checker entries": (", ".join(failed) or "None") if evidence.checks else None,
-    }, heading="##")
-    lines += table("Commercial physical verification", {
-        "DRC markers": metrics.get("drc_results"),
-        "Antenna markers": metrics.get("ant_results"),
-        "Original ERC markers": metrics.get("erc_results"),
-        "Original LVS": metrics.get("lvs_correct"),
-        "Diagnostic device LVS": metrics.get("device_lvs_correct"),
-        "Diagnostic ERC markers": metrics.get("device_erc_results"),
-        "Excluded empty physical cells": metrics.get("empty_cells"),
-    }, heading="##")
-    lines += ["Signoff requires the original LVS comparison to pass. Device LVS excludes only empty "
-              "supply-only instances from the CDL copy. With zero exclusions it reuses original LVS and ERC.",
-              ""]
-    lines += rule_tables(evidence)
-    lines += timing_tables(evidence)
-    lines += ["## Verification details", "",
-              "N/A marks unavailable measurements. NOT EXECUTED identifies rules explicitly skipped by "
-              "Calibre. PATHCHK statistics describe ERC operations. The marker count comes from ERC "
-              "RuleCheck results.", ""]
-    for title, rows in evidence.details.items():
-        lines += table(title, rows)
-    lines += table("Commercial configuration", configuration(evidence), heading="##")
-    lines += audit_tables(evidence)
-    return lines
 
 
 def comparison(classic, commercial):
     """Compare Classic worst slacks with each commercial extraction corner."""
     lines = [
-        "## Physical verification", "",
+        "### Physical verification", "",
         "| Check | Classic | Commercial |",
         "| --- | --- | --- |",
     ]
@@ -224,7 +212,7 @@ def comparison(classic, commercial):
         f"| Calibre {measurement(commercial.get('lvs_correct'))} |",
         f"| ERC violations | N/A | Calibre {measurement(commercial.get('erc_results'))} |",
         "",
-        "## Timing",
+        "### Timing",
         "",
         "| Analysis | Worst setup slack (ns) | Worst hold slack (ns) |",
         "| --- | ---: | ---: |",
@@ -260,8 +248,7 @@ def write_report(snapshot: Path, run: Path | None, *, report: Path | None = None
     if status == "INCOMPLETE":
         lines += ["The flow stopped before the final decision. Measurements from completed steps "
                   "are shown where available.", ""]
-    lines += comparison(classic, evidence.metrics)
-    lines += layout_tables(snapshot, metadata, classic)
-    lines += commercial_tables(evidence)
+    lines += category_tables(evidence, snapshot, metadata, classic)
+    lines += evidence_index()
     report.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
     return report

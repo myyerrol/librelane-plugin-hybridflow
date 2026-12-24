@@ -1,5 +1,6 @@
 """Read commercial signoff evidence from a single archived LibreLane run."""
 from collections import Counter
+from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 import json
 from pathlib import Path
@@ -105,14 +106,42 @@ def rule_summary(text, results):
     summary = {
         "Rules executed": int(executed) if executed else None,
         "Rules listed as not executed": skipped if results else None,
+        "Rules with markers": sum(isinstance(n, int) and n > 0 for n in results.values()) if results else None,
     }
+    limit = first(r"^Maximum Results/(?:RuleCheck|ERC Check):\s*(\S+)", text)
+    if limit:
+        summary["Result limit per rule"] = int(limit) if limit.isdigit() else limit
+    total = first(r"^TOTAL (?:DRC|ERC RuleCheck) Results Generated:\s*(\d+)", text)
+    if total:
+        summary["Markers reported by Calibre"] = int(total)
     warnings = re.search(r"^--- RUNTIME WARNINGS\n---\n(.*?)^-{10,}", text, re.M | re.S)
     if warnings:
         messages = [line for line in warnings[1].splitlines() if line.strip()]
         summary["Runtime warning lines"] = len(messages)
-    for label, value in re.findall(r"^TOTAL ERC (PATHCHK .+?):\s*(\d+)", text, re.M):
+    for label, value, extra in re.findall(r"^TOTAL ERC (PATHCHK .+?):\s*(\d+)(?: +\((\d+)\))?", text, re.M):
         summary[label] = int(value)
+        if extra:
+            summary[f"{label} (parenthesized count)"] = int(extra)
+    for block in re.split(r"^[ \t]+PATHCHK ", text, flags=re.M)[1:]:
+        operation = block.splitlines()[0].rstrip(": ")
+        for kind, count in re.findall(r"TOTAL (POLYGON|NET) Results:\s*(\d+)", block):
+            summary[f"PATHCHK {operation} / {kind}"] = int(count)
     return summary
+
+
+def results_by_cell(text):
+    rows = {}
+    cell = None
+    for line in text.splitlines():
+        match = re.match(r"^(CELL|[ \t]+RULECHECK)\s+(\S+).*?TOTAL Result Count =\s*(\d+)", line)
+        if not match:
+            continue
+        if match[1] == "CELL":
+            cell = match[2]
+            rows[f"{cell} / total"] = int(match[3])
+        elif cell:
+            rows[f"{cell} / {match[2]}"] = int(match[3])
+    return dict(sorted(rows.items()))
 
 
 def density_limits(directory, measured):
@@ -184,16 +213,23 @@ def lvs_details(text):
         label = "Instances" if name == "Total Inst" else name
         for column, count in zip(columns, counts):
             details[f"{label}, {column}"] = int(count)
-    for count, kind in re.findall(r"^\s*(\d+) (\w+) (?:was|were) matched arbitrarily\.", text, re.M):
+    stats = text.rpartition("o Statistics:")[2].partition("\no ")[0]
+    for count, kind in re.findall(r"^\s*(\d+) (\w+) (?:was|were) matched arbitrarily\.", stats, re.M):
         details[f"Arbitrarily matched {kind}"] = int(count)
-    for count, side in re.findall(r"^\s*(\d+) (layout|source) instances? (?:was|were) filtered", text, re.M):
+    for count, side in re.findall(r"^\s*(\d+) (layout|source) instances? (?:was|were) filtered", stats, re.M):
         details[f"Filtered {side} instances"] = int(count)
+    for before, kind, after in re.findall(r"^\s*(\d+) (.+?) were reduced to (\d+)\.", stats, re.M):
+        details[f"{kind} before reduction"] = int(before)
+        details[f"{kind} after reduction"] = int(after)
+    for count, kind, method in re.findall(r"^\s*(\d+) (.+?) were deleted by (.+?)\.", stats, re.M):
+        details[f"{kind} removed by {method}"] = int(count)
     if text:
-        warnings = re.findall(r"^[ \t]*Warning:[ \t]+(.+)$", text, re.M)
-        warnings = sorted({normalized_message(message) for message in warnings})
-        details["Distinct LVS warnings"] = len(warnings)
-        for index, message in enumerate(warnings, 1):
-            details[f"Warning {index}"] = message
+        for severity in ("Error", "Warning"):
+            messages = re.findall(rf"^[ \t]*{severity}:[ \t]+(.+)$", text, re.M)
+            unique = sorted({normalized_message(m).replace(" (see below)", "") for m in messages})
+            details[f"Distinct LVS {severity.lower()}s"] = len(unique)
+            for index, message in enumerate(unique, 1):
+                details[f"{severity} {index}"] = message
     return details
 
 
@@ -244,7 +280,10 @@ def timing_breakdown(summary):
             category = heading[1]
         row = re.match(r"\s*(?:Group|Check)\s*:\s*(.+?)\s+(\S+)\s+(\S+)\s+(\d+)\s*$", line)
         if category and row:
-            groups[f"{category} / {row[1]}"] = " / ".join(row.groups()[1:])
+            name = f"{category} / {row[1]}"
+            groups[f"{name} / WNS"] = Decimal(row[2]) if re.fullmatch(NUMBER, row[2]) else row[2]
+            groups[f"{name} / TNS"] = Decimal(row[3]) if re.fullmatch(NUMBER, row[3]) else row[3]
+            groups[f"{name} / FEP"] = int(row[4])
     return groups
 
 
@@ -319,7 +358,8 @@ def timing_details(directory, corner, appendices):
                     details[f"{mode} {field} (ns)"] = Decimal(value)
     coverage = {}
     for name, *counts in coverage_rows(read_text(directory, "coverage.rpt")):
-        coverage[name] = " / ".join(counts)
+        for label, count in zip(("Total", "Met", "Violated", "Untested"), counts):
+            coverage[f"{name} / {label}"] = int(count)
     untested = read_text(directory, "untested.rpt")
     appendices[f"{corner} constraint checks"] = timing_constraints(directory)
     appendices[f"{corner} untested checks by pin"] = {
@@ -346,7 +386,7 @@ def timing_details(directory, corner, appendices):
     return details, coverage, timing_breakdown(summary)
 
 
-def extraction_details(directory):
+def extraction_details(directory, appendices):
     details = {}
     if not directory:
         return details
@@ -355,11 +395,24 @@ def extraction_details(directory):
         details["Extraction LVS"] = False
     elif re.search(r"\bCORRECT\b", lvs):
         details["Extraction LVS"] = True
-    details.update(lvs_details(lvs))
-    erc = read_text(directory, "erc.summary")
-    markers = first(r"^TOTAL ERC RuleCheck Results Generated:\s*(\d+)", erc)
-    if markers:
-        details["Extraction ERC markers"] = int(markers)
+    for log in ("pdb", "fmt"):
+        text = read_text(directory, f"{log}.log")
+        for kind, count in re.findall(r"^\s*xRC (Warnings|Errors)\s*=\s*(\d+)", text, re.M):
+            details[f"{log} {kind.lower()}"] = int(count)
+        if log == "pdb":
+            summary = text.partition("// Net Extraction Summary:")[2]
+            cells = re.findall(r"^//[ \t]+(\S+)[ \t]+(\d+)[ \t]+(\d+)[ \t]*$", summary, re.M)
+            if cells:
+                details["Cells in extraction summary"] = len(cells)
+                details["Cells with incomplete extraction"] = sum(int(a) != int(b) for _, a, b in cells)
+                rows = {}
+                for name, total, extracted in sorted(cells):
+                    rows[f"{name} / total nets"] = int(total)
+                    rows[f"{name} / extracted nets"] = int(extracted)
+                appendices["Extraction by cell"] = rows
+        else:
+            for name, count in re.findall(r"^[ \t]+([\w-]+ nets)\s*=\s*(\d+)", text, re.M):
+                details[f"PDB {name}"] = int(count)
     spef = min(directory.glob("*.spef"), key=lambda p: (p.name == "raw.spef", p.name), default=None)
     if spef:
         details["SPEF"] = spef.name
@@ -378,6 +431,76 @@ def basename(value):
     if isinstance(value, list):
         value = value[0] if value else None
     return Path(value).name if value else None
+
+
+TIMING_FIELDS = [
+    ("Constrained clocks", "clocks"), ("SDC issue flag", "sdc_issues"),
+    ("Setup worst slack (ns)", "setup_slack_ns"), ("Hold worst slack (ns)", "hold_slack_ns"),
+    ("Setup TNS (ns)", "setup_tns_ns"), ("Hold TNS (ns)", "hold_tns_ns"),
+    ("Setup violations (FEP)", "setup_violations"), ("Hold violations (FEP)", "hold_violations"),
+    ("Annotated nets", "annotated_nets"), ("Total nets", "total_nets"),
+    ("Max transition violations", "max_transition"),
+    ("Max capacitance violations", "max_capacitance"),
+    ("Max fanout violations", "max_fanout"),
+    ("Unconstrained paths, all endpoints", "unconstrained_paths"),
+    ("Unconstrained data paths", "unconstrained_data_paths"),
+    ("Violated timing checks", "checks_violated"),
+    ("Untested checks excluding pulse width", "checks_untested"),
+    ("Untested pulse widths", "pulse_width_untested"),
+]
+
+
+@dataclass
+class ResultCategory:
+    """Keep summary tables and their longer evidence tables in the same report section."""
+
+    metric_keys: tuple[str, ...]
+    tables: dict = field(default_factory=dict)
+    appendices: dict = field(default_factory=dict)
+
+    def messages(self, directory, *filenames):
+        for filename in filenames:
+            self.appendices[f"{filename} warnings and errors"] = tool_messages(directory, filename)
+
+    def rule_checks(self, label, directory, summary_file, results_file, *, recorded=None):
+        text = read_text(directory, summary_file)
+        rules = rule_results(text)
+        summary = rule_summary(text, rules)
+        if recorded is not None:
+            summary["Markers recorded by the flow"] = recorded
+        self.tables[f"{label} rule summary"] = summary
+        self.tables[f"Calibre {label} rules with markers"] = {
+            f"`{name}`": count for name, count in sorted(rules.items())
+            if isinstance(count, int) and count > 0
+        }
+        self.appendices[f"{label} markers"] = {
+            f"`{name}`": value for name, value in sorted(rules.items())
+        }
+        self.appendices[f"{label} markers by cell"] = results_by_cell(text)
+        self.appendices[f"{label} marker bounds (xmin, ymin, xmax, ymax in DBU)"] = marker_bounds(
+            directory, results_file, rules
+        )
+        if label == "DRC":
+            summary["Calibre"] = first(r"^Calibre Version:\s+(\S+)", text)
+            densities = density_extremes(directory, rules)
+            self.tables["Worst reported density by failing rule"] = {
+                f"`{name}` (%)": value for name, value in sorted(densities.items())
+            }
+            self.tables["DRC density limits and margins"] = density_limits(directory, densities)
+
+    def add_lvs(self, stage, directory):
+        text = read_text(directory, "lvs.rep")
+        self.tables[f"{stage} LVS matching"] = lvs_details(text)
+        cells = re.findall(r"^[ \t]*(CORRECT|INCORRECT)[ \t]+(\S+)[ \t]+(\S+)[ \t]*$", text, re.M)
+        self.appendices[f"{stage} LVS cell summary (layout / source)"] = {
+            f"{layout} / {source}": result for result, layout, source in sorted(cells)
+        }
+        title = f"{stage} LVS components (matched layout / source, unmatched layout / source)"
+        self.appendices[title] = lvs_components(text)
+        missing = re.findall(r"^\s*\d+\s+\*\* missing instance \*\*\s+(\S+)\s+(\S+)", text, re.M)
+        self.appendices[f"{stage} LVS source-only instances"] = dict(sorted(missing))
+        missing = re.findall(r"^\s*\d+\s+(\S+)\s+(\S+)\s+\*\* missing instance \*\*", text, re.M)
+        self.appendices[f"{stage} LVS layout-only instances"] = dict(sorted(missing))
 
 
 class SignoffEvidence:
@@ -406,78 +529,94 @@ class SignoffEvidence:
             key: (status, value)
             for status, key, value in re.findall(r"^(PASS|INFO|FAIL) (\S+) = (.+)$", checker, re.M)
         }
-        self.rules = {}
-        self.details = {}
-        self.appendices = {}
+        self.categories = {}
+        self.summary = self.category("Signoff summary", "signoff_passed", "signoff_failure_count")
+        self.inputs = self.category("Design and inputs", "classic_gds_sha256")
         self.physical_verification()
+        for corner, rc in CORNERS:
+            self.extraction(corner, rc)
         for corner, rc in CORNERS:
             self.timing(corner, rc)
 
+        # New step metrics and checker-only entries must survive a schema change.
+        assigned = {key for section in self.categories.values() for key in section.metric_keys}
+        additional = (self.metrics.keys() | self.checks.keys()) - assigned
+        if additional:
+            self.category("Additional signoff results", *sorted(additional))
+
+    def category(self, title, *metric_keys):
+        section = ResultCategory(metric_keys)
+        self.categories[title] = section
+        return section
+
     def physical_verification(self):
-        drc = self.steps.get("calibre-drc")
+        for name, stem, key in (("DRC", "drc", "drc_results"), ("Antenna", "antenna", "ant_results")):
+            step = f"calibre-{stem}"
+            directory = self.steps.get(step)
+            section = self.category(f"Calibre {name}", key)
+            section.rule_checks(name, directory, f"{stem}_CAL.SUM", f"{stem}_CAL.OUT",
+                                recorded=self.metrics.get(key))
+            section.messages(directory, f"{step}.log")
+
         original = self.steps.get("calibre-lvs")
         diagnostic = self.steps.get("calibre-devicelvs")
-        removed = read_text(diagnostic, "excluded-instances.rpt")
-        cells = Counter(re.findall(r"^X\S+\s+(\S+)\s+\$PINS", removed.replace("\n+", " "), re.M))
-        self.details["Excluded supply-only instances by cell"] = dict(sorted(cells.items()))
+        lvs = self.category("Calibre LVS", "lvs_correct", "device_lvs_correct", "empty_cells")
         conversion = read_text(original, "v2lvs.log")
         counts = re.search(r"(\d+) modules parsed, containing (\d+) module instantiations and (\d+) gate", conversion)
         if counts:
-            self.details["Verilog to CDL conversion"] = {
+            lvs.tables["Verilog to CDL conversion"] = {
                 "v2lvs": first(r"^//\s+v2lvs (\S+)", conversion),
                 "Modules": int(counts[1]),
                 "Module instances": int(counts[2]),
                 "Gate instance calls": int(counts[3]),
             }
-        for directory, log in (
-            (drc, "calibre-drc.log"), (self.steps.get("calibre-antenna"), "calibre-antenna.log"),
-            (original, "v2lvs.log"), (original, "calibre-lvs.log"), (diagnostic, "calibre-devicelvs.log"),
-        ):
-            self.appendices[f"{log} warnings and errors"] = tool_messages(directory, log)
+        lvs.tables["LVS results"] = {
+            "Original LVS": self.metrics.get("lvs_correct"),
+            "Diagnostic device LVS": self.metrics.get("device_lvs_correct"),
+            "Excluded empty physical cells": self.metrics.get("empty_cells"),
+        }
+        removed = read_text(diagnostic, "excluded-instances.rpt")
+        cells = Counter(re.findall(r"^X\S+\s+(\S+)\s+\$PINS", removed.replace("\n+", " "), re.M))
+        lvs.tables["Excluded supply-only instances by cell"] = dict(sorted(cells.items()))
+        lvs.messages(original, "v2lvs.log", "calibre-lvs.log")
+        lvs.messages(diagnostic, "calibre-devicelvs.log")
         if self.metrics.get("empty_cells") == 0:
             # DeviceLVS reuses the original comparison when no cells are removed.
             diagnostic = original
-        for label, directory, filename in (
-            ("DRC", drc, "drc_CAL.SUM"),
-            ("Antenna", self.steps.get("calibre-antenna"), "antenna_CAL.SUM"),
-            ("Original ERC", original, "erc.summary"),
-            ("Diagnostic ERC", diagnostic, "erc.summary"),
-        ):
-            text = read_text(directory, filename)
-            self.rules[label] = rule_results(text)
-            self.details[f"Calibre {label}"] = rule_summary(text, self.rules[label])
-            results = filename.replace(".SUM", ".OUT").replace(".summary", ".results")
-            self.appendices[f"{label} marker bounds (xmin, ymin, xmax, ymax in DBU)"] = marker_bounds(
-                directory, results, self.rules[label]
-            )
-            if label == "DRC":
-                self.calibre = first(r"^Calibre Version:\s+(\S+)", text)
-        self.densities = density_extremes(drc, self.rules["DRC"])
-        self.details["DRC density limits and margins"] = density_limits(drc, self.densities)
+        erc = self.category("Calibre ERC", "erc_results", "device_erc_results")
+        erc.tables["ERC results"] = {
+            "Original ERC markers": self.metrics.get("erc_results"),
+            "Diagnostic ERC markers": self.metrics.get("device_erc_results"),
+        }
         for stage, directory in (("Original", original), ("Diagnostic", diagnostic)):
-            lvs = read_text(directory, "lvs.rep")
-            self.details[f"{stage} LVS matching"] = lvs_details(lvs)
-            title = f"{stage} LVS components (matched layout / source, unmatched layout / source)"
-            self.appendices[title] = lvs_components(lvs)
-            missing = re.findall(r"^\s*\d+\s+\*\* missing instance \*\*\s+(\S+)\s+(\S+)", lvs, re.M)
-            self.appendices[f"{stage} LVS source-only instances"] = dict(sorted(missing))
-            missing = re.findall(r"^\s*\d+\s+(\S+)\s+(\S+)\s+\*\* missing instance \*\*", lvs, re.M)
-            self.appendices[f"{stage} LVS layout-only instances"] = dict(sorted(missing))
+            lvs.add_lvs(stage, directory)
+            erc.rule_checks(f"{stage} ERC", directory, "erc.summary", "erc.results")
+
+    def extraction(self, corner, rc):
+        extraction = self.steps.get("calibre-signoffxrc")
+        directory = extraction / rc if extraction else None
+        timing = self.steps.get("tempus-classic" + corner.lower())
+        section = self.category(f"Calibre xRC / {rc}", f"{rc}_nets")
+        section.tables["Extraction and back-annotation"] = {
+            "Extracted SPEF nets": self.metrics.get(f"{rc}_nets"),
+            "Tempus annotated nets": self.metrics.get(f"{corner}_annotated_nets"),
+            "Tempus total nets": self.metrics.get(f"{corner}_total_nets"),
+            **extraction_details(directory, section.appendices),
+        }
+        section.tables[f"{corner} annotated parasitics"] = parasitics(read_text(timing, "parasitics.rpt"))
+        section.add_lvs(f"{rc} extraction", directory)
+        section.rule_checks(f"{rc} extraction ERC", directory, "erc.summary", "erc.results")
+        section.messages(directory, "lvs.log", "pdb.log", "fmt.log")
 
     def timing(self, corner, rc):
-        extraction = self.steps.get("calibre-signoffxrc")
         directory = self.steps.get("tempus-classic" + corner.lower())
-        rc_dir = extraction / rc if extraction else None
-        rc_data = extraction_details(rc_dir)
-        rc_data.update(parasitics(read_text(directory, "parasitics.rpt")))
-        erc = read_text(rc_dir, "erc.summary")
-        self.rules[f"{rc} extraction ERC"] = rule_results(erc)
-        rc_data.update(rule_summary(erc, self.rules[f"{rc} extraction ERC"]))
-        for log in ("lvs.log", "pdb.log", "fmt.log"):
-            self.appendices[f"{rc} {log} warnings and errors"] = tool_messages(rc_dir, log)
-        self.appendices[f"{corner} Tempus warnings and errors"] = tool_messages(directory, "tempus.log")
-        details, coverage, breakdown = timing_details(directory, corner, self.appendices)
-        self.details[f"{corner} / {rc} parasitics"] = rc_data
-        self.details[f"{corner} clocks, paths and diagnostics"] = details
-        self.details[f"{corner} coverage (total / met / violated / untested)"] = coverage
-        self.details[f"{corner} groups and checks (WNS / TNS / FEP)"] = breakdown
+        keys = [f"{corner}_{key}" for _, key in TIMING_FIELDS]
+        section = self.category(f"Tempus STA / {corner} / {rc}", *keys)
+        details, coverage, breakdown = timing_details(directory, corner, section.appendices)
+        section.tables["Timing summary"] = {
+            name: self.metrics.get(f"{corner}_{key}") for name, key in TIMING_FIELDS
+        }
+        section.tables["Clocks, paths and diagnostics"] = details
+        section.tables["Analysis coverage"] = coverage
+        section.tables["Timing groups, design rules and clock checks"] = breakdown
+        section.messages(directory, "tempus.log")
