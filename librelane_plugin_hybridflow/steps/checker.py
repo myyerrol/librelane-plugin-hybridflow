@@ -7,7 +7,7 @@ from librelane.steps import Step, DeferredStepError
 from .base import ToolStep
 
 
-def signoff_checks(metrics, config):
+def signoff_checks(metrics, config, *, classic=False):
     """Yield the evidence and verdict for each required measurement."""
     rules = {
         "zero": lambda value: value == 0,
@@ -31,15 +31,23 @@ def signoff_checks(metrics, config):
             passed = rules[rule](value)
         return key, value, passed
 
-    yield check("dc_check_design", "equal", 1)
-    yield check("dc_unmapped_cells")
-    yield check("dc_clocks", "positive")
+    if classic:
+        yield check("device_lvs_correct", "true")
+        yield check("device_erc_results")
+        yield check("empty_cells", "nonnegative")
+        for rc, corner in (("RCworst", "SS"), ("RCbest", "FF")):
+            yield check(f"{rc}_nets", "count", metrics.get(f"{corner}_annotated_nets"))
+    else:
+        yield check("dc_check_design", "equal", 1)
+        yield check("dc_unmapped_cells")
+        yield check("dc_clocks", "positive")
     for key in ("drc_results", "ant_results", "erc_results"):
         yield check(key)
     yield check("lvs_correct", "true")
 
     # Intermediate timing is diagnostic. Closure uses the extracted design.
-    for stage in ("dc", "placement", "cts", "routing"):
+    stages = () if classic else ("dc", "placement", "cts", "routing")
+    for stage in stages:
         if stage == "cts":
             if not config["RUN_CTS"]:
                 continue
@@ -78,7 +86,7 @@ def signoff_checks(metrics, config):
             yield check(f"{corner}_{mode}_tns_ns")
             yield check(f"{corner}_{mode}_violations")
 
-    if config["RUN_VCS"]:
+    if not classic and config["RUN_VCS"]:
         expected = config["TESTBENCH_COUNT"]
         if expected is None:
             expected = metrics.get("vcs__passed")
@@ -99,20 +107,58 @@ class Signoff(ToolStep):
     outputs = []
     keys = ["RUN_VCS", "RUN_CTS", "TESTBENCH_COUNT"]
 
-    def run(self, state_in, **kwargs):
+    def write_report(self, checks, *, overall=False):
         failures = []
         path = self.directory / "signoff.rpt"
         with path.open("w") as report:
-            for key, value, passed in signoff_checks(state_in.metrics, self.config):
+            for key, value, passed in checks:
                 diagnostic = key.startswith(("placement_", "cts_", "routing_")) or key.endswith(
                     ("_unconstrained_paths", "_pulse_width_untested", "_device_fallbacks")
                 )
-                status = "INFO" if diagnostic else "PASS"
+                status = "INFO" if diagnostic or key == "empty_cells" else "PASS"
                 if not passed:
                     status = "FAIL"
                     failures.append(key)
                 report.write(f"{status} {key} = {value if value is not None else 'missing'}\n")
+            if overall:
+                report.write("Overall " + ("FAIL" if failures else "PASS") + "\n")
+        return failures
+
+    def run(self, state_in, **kwargs):
+        failures = self.write_report(signoff_checks(state_in.metrics, self.config))
         if failures:
             summary = ", ".join(failures[:6])
+            path = self.directory / "signoff.rpt"
             raise DeferredStepError(f"{len(failures)} failed signoff checks including {summary}. See {path}")
         return {}, {"signoff_passed": True}
+
+
+@Step.factory.register()
+class ClassicReport(Signoff):
+    id = "Misc.ClassicSignoffReport"
+    name = "Report Classic Physical Verification and Extracted Timing"
+    keys = []
+
+    def run(self, state_in, **kwargs):
+        checks = signoff_checks(state_in.metrics, self.config, classic=True)
+        failures = self.write_report(checks, overall=True)
+        return {}, {"signoff_passed": not failures, "signoff_failure_count": len(failures)}
+
+
+@Step.factory.register()
+class ClassicSignoff(ToolStep):
+    id = "Checker.ClassicSignoff"
+    name = "Enforce Classic Signoff Results"
+    inputs = []
+    outputs = []
+
+    def run(self, state_in, **kwargs):
+        # A deferred error drops the raising step's metrics. Keep the verdict in the report step.
+        checks = signoff_checks(state_in.metrics, self.config, classic=True)
+        failures = [key for key, _, passed in checks if not passed]
+        if failures or state_in.metrics.get("signoff_passed") is not True:
+            reason = ", ".join(failures) or "missing or stale verdict"
+            raise DeferredStepError(
+                f"Classic signoff failed ({reason}). See *-misc-classicsignoffreport/signoff.rpt."
+            )
+        return {}, {}

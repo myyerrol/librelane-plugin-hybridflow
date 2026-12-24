@@ -98,6 +98,9 @@ class XRC(ToolStep):
     def run(self, state_in, **kwargs):
         if state_in.metrics.get("lvs_correct") is False:
             raise StepError("RC extraction requires a matching layout and source netlist.")
+        return self.extract_layout(state_in)
+
+    def extract_layout(self, state_in):
         cdl = Path(state_in[DF.cdl]).absolute()
         template = Path(self.config["LVS"]).absolute()
         self.release = template.parents[2]  # <release>/Calibre/LVS/<deck>

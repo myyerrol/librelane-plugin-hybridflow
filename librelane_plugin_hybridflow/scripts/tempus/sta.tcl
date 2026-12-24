@@ -17,6 +17,7 @@ report_timing -early -max_paths 20 > hold.rpt
 report_timing_summary > summary.rpt
 report_constraint -all_violators > constraints.rpt
 report_analysis_coverage > coverage.rpt
+report_analysis_coverage -verbose untested -sort reason > untested.rpt
 report_timing -unconstrained -max_paths 100000 -path_type summary > unconstrained.rpt
 set endpoints [add_to_collection [all_registers -data_pins] [all_outputs]]
 report_timing -unconstrained -to $endpoints -max_paths 100000 -path_type summary > unconstrained_data.rpt

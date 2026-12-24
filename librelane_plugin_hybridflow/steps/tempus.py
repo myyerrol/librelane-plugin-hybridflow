@@ -57,8 +57,11 @@ class Tempus(ToolStep):
     inputs = [DF.nl, DF.spef]
     outputs = [DF.sdf]
 
-    def run(self, state_in, **kwargs):
+    def prepare_sdc(self, state_in):
         self.constraints("SIGNOFF_SDC_FILE")
+
+    def run(self, state_in, **kwargs):
+        self.prepare_sdc(state_in)
         corner = self.corner
         rc = self.rc_corner
         spef = state_in[DF.spef]

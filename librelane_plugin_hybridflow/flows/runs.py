@@ -18,7 +18,8 @@ def matches(directory, config):
     except (OSError, ValueError):
         return False
     keys = ("PDK", "STD_CELL_LIBRARY", "DESIGN_NAME", "DESIGN_DIR", "ICS55_ROOT")
-    return all(saved.get(key) == config[key] for key in keys)
+    return (all(saved.get(key) == config[key] for key in keys)
+            and saved.get("CLASSIC_RUN") == config.get("CLASSIC_RUN"))
 
 
 def select(config, tag, last_run, forced, *, require_gds=False):
@@ -48,13 +49,22 @@ def select(config, tag, last_run, forced, *, require_gds=False):
     return root / datetime.now().strftime("RUN_%Y-%m-%d_%H-%M-%S")
 
 
-@contextmanager
-def run_directory(config, tag, last_run, forced, overwrite):
-    directory = select(config, tag, last_run, forced)
+def check_output_directory(config, directory):
+    if config.get("CLASSIC_RUN"):
+        source = Path(config["CLASSIC_RUN"]).resolve()
+        target = directory.resolve()
+        if target.is_relative_to(source) or source.is_relative_to(target):
+            raise FlowException("The signoff run must be separate from the Classic input.")
     data = Path(config["ICS55_ROOT"])
     for protected in (Path(config["PDK_ROOT"]), data / "ics55-ip-cell", data / "ics55-pdk"):
         if directory.resolve().is_relative_to(protected.resolve()):
             raise FlowException(f"Choose a run directory outside {protected}.")
+
+
+@contextmanager
+def run_directory(config, tag, last_run, forced, overwrite):
+    directory = select(config, tag, last_run, forced)
+    check_output_directory(config, directory)
     if not forced and not last_run:
         while True:
             try:

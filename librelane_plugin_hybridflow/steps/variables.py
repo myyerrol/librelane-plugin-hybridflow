@@ -21,6 +21,7 @@ STEP_VARIABLES["FP_CORE_UTIL"] = replace(
     STEP_VARIABLES["FP_CORE_UTIL"], type=Optional[Decimal], default=None
 )
 for variable in [
+    Variable("CLASSIC_RUN", Path, "Read-only Classic run containing resolved.json and final/."),
     Variable("RUN_VCS", bool, "Run RTL, zero-delay and SDF simulations.", default=True),
     next(v for v in Classic.config_vars if v.name == "RUN_CTS"),
     Variable("SDF_INSTANCE", str, "DUT instance relative to the testbench top.", default="dut"),
