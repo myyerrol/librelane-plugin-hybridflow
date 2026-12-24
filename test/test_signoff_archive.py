@@ -9,7 +9,8 @@ from unittest.mock import patch
 from click.testing import CliRunner
 from librelane.flows import FlowException
 
-from librelane_plugin_hybridflow.__main__ import archive, cli
+from librelane_plugin_hybridflow.__main__ import cli
+from librelane_plugin_hybridflow.flows.signoff_archive import archive
 from librelane_plugin_hybridflow.report import write_report
 
 
@@ -23,20 +24,22 @@ class SignoffArchive(unittest.TestCase):
             config = dict(CLASSIC_RUN=str(source), PDK_ROOT=str(root / "pdks"), ICS55_ROOT=str(root))
             start = datetime(2026, 12, 24, 1, 2, 3)
             with self.assertRaisesRegex(FlowException, "separate"):
-                archive(source, source / "runs", config, start)
+                archive([source], source / "runs", config, start)
             self.assertFalse((source / "runs").exists())
             with self.assertRaisesRegex(FlowException, "outside"):
-                archive(source, root / "ics55-pdk", config, start)
-            snapshot, output = archive(source, root / "run-output", config, start)
+                archive([source], root / "ics55-pdk", config, start)
+            result = archive([source], root / "run-output", config, start)
+            snapshot = result / "src" / source.name
+            output = result / "out"
             self.assertEqual(output.parent.name, "SIGNOFF_2026-12-24_01-02-03")
             self.assertEqual(snapshot.name, source.name)
             self.assertEqual(snapshot.parent.parent, output.parent)
             self.assertEqual((source / "source.sdc").read_bytes(), (snapshot / "source.sdc").read_bytes())
-            with patch("librelane_plugin_hybridflow.__main__.datetime") as clock, \
-                    patch("librelane_plugin_hybridflow.__main__.time.sleep"):
+            with patch("librelane_plugin_hybridflow.flows.signoff_archive.datetime") as clock, \
+                    patch("librelane_plugin_hybridflow.flows.signoff_archive.time.sleep"):
                 clock.now.return_value = start.replace(second=4)
-                _, second = archive(source, root / "run-output", config, start)
-            self.assertEqual(second.parent.name, "SIGNOFF_2026-12-24_01-02-04")
+                second = archive([source], root / "run-output", config, start)
+            self.assertEqual(second.name, "SIGNOFF_2026-12-24_01-02-04")
             self.assertTrue(output.is_dir())
 
     def test_plugin_cli_forwards_parent_and_pdk(self):

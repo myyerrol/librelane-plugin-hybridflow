@@ -49,9 +49,10 @@ def select(config, tag, last_run, forced, *, require_gds=False):
     return root / datetime.now().strftime("RUN_%Y-%m-%d_%H-%M-%S")
 
 
-def check_output_directory(config, directory):
-    if config.get("CLASSIC_RUN"):
-        source = Path(config["CLASSIC_RUN"]).resolve()
+def check_output_directory(config, directory, *, source=None):
+    source = source or config.get("CLASSIC_RUN")
+    if source:
+        source = Path(source).resolve()
         target = directory.resolve()
         if target.is_relative_to(source) or source.is_relative_to(target):
             raise FlowException("The signoff run must be separate from the Classic input.")
