@@ -21,7 +21,7 @@ class CommercialFlow(unittest.TestCase):
 
     def test_viewer_skips_unrelated_and_unfinished_runs(self):
         with TemporaryDirectory() as tmp:
-            config = dict(PDK="ics55", STD_CELL_LIBRARY="svt", DESIGN_NAME="spm",
+            config = dict(PDK="ics55llulpX", STD_CELL_LIBRARY="svt", DESIGN_NAME="spm",
                           DESIGN_DIR=tmp, ICS55_ROOT="/pdk")
             root = Path(tmp) / "runs"
             root.mkdir()

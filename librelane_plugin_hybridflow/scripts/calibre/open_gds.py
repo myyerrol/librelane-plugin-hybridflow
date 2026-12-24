@@ -10,7 +10,7 @@ import tempfile
 
 
 CHECKOUT = Path(__file__).resolve().parents[3]
-PROJECT = CHECKOUT if (CHECKOUT / "pdks/ics55").is_dir() else Path.cwd()
+PROJECT = CHECKOUT if (CHECKOUT / "pdks/ics55llulpX").is_dir() else Path.cwd()
 PDK_RELEASE = "ics55-pdk/ICsprout_55LLULP1225_1P6M_5Ic_1T4Mc_RDL1_v1p11"
 
 
