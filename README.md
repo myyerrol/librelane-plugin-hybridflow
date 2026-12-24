@@ -12,9 +12,9 @@ Synopsys · Cadence · Siemens EDA · Yosys · OpenROAD · KLayout · Magic · a
 
 ---
 
-HybridFlow adds two flows to LibreLane. [Commercial](librelane_plugin_hybridflow/flows/commercial.py) takes a Verilog design through simulation, synthesis, physical implementation and signoff. `OpenInCalibre` opens the resulting GDSII layout in Calibre DESIGNrev with the technology's layer names and colors.
+HybridFlow adds three flows to LibreLane. [Commercial](librelane_plugin_hybridflow/flows/commercial.py) takes a Verilog design through simulation, synthesis, physical implementation and signoff. [CommercialSignoff](#check-a-classic-run) checks the final layout of an existing Classic run with Calibre and Tempus. `OpenInCalibre` opens a Commercial GDSII layout in Calibre DESIGNrev with the technology's layer names and colors.
 
-Both flows use the LibreLane CLI and project configuration. For an open-source implementation, LibreLane's built-in `Classic` flow uses Yosys, OpenROAD, KLayout and Magic.
+All three flows use the LibreLane CLI and project configuration. For an open-source implementation, LibreLane's built-in `Classic` flow uses Yosys, OpenROAD, KLayout and Magic.
 
 <details>
 <summary>More about the 17 flow steps and signoff checks</summary>
@@ -158,6 +158,71 @@ mkdir -p "$RUN_DIR"
 librelane --manual-pdk --flow Commercial --force-run-dir "$RUN_DIR" "$PROJECT/config.yaml"
 librelane --manual-pdk --flow OpenInCalibre --force-run-dir "$RUN_DIR" "$PROJECT/config.yaml"
 ```
+
+### Check a Classic Run
+
+Select the commercial PDK adapter and cell library that match the layout, then point the plugin command at a completed Classic run. The plugin uses LibreLane's PDK and logging options.
+
+```bash
+export CLASSIC_RUN="/path/to/design/runs/RUN_2026-12-22_12-42-46"
+export SIGNOFF_PARENT="/path/to/reviews"
+python3 -m librelane_plugin_hybridflow --manual-pdk \
+  --signoff-src "$CLASSIC_RUN" --force-run-dir "$SIGNOFF_PARENT"
+```
+
+`--force-run-dir` selects the parent of the new signoff archive. By default, the parent is `runs/` under the design directory recorded in the Classic configuration. Use `--design-dir` to supply a local design directory when the archived path is unavailable.
+
+```text
+SIGNOFF_YYYY-MM-DD_HH-MM-SS/
+├── src/
+│   └── RUN_2026-12-22_12-42-46/
+└── out/
+    ├── runs/
+    │   └── RUN_YYYY-MM-DD_HH-MM-SS/
+    └── report.md
+```
+
+The signoff archive's timestamp comes from the current check's local start time. Each invocation copies the entire Classic directory under its original name and runs `CommercialSignoff` against the copy. The English report uses a fixed format, relative links and values from the saved verification reports and metrics. Identical measurements produce byte-identical reports. Exit status 2 indicates a failed commercial decision or a flow error. Check `report.md` for the verdict.
+
+<details>
+<summary>Run CommercialSignoff directly with the LibreLane CLI</summary>
+
+Save this configuration as `$PROJECT/signoff.yaml` in a separate writable design directory.
+
+```yaml
+DESIGN_NAME: spm
+CLASSIC_RUN: /path/to/design/runs/RUN_2026-12-22_12-42-46
+CLOCK_PORT: clk
+CLOCK_PERIOD: 10
+```
+
+```bash
+librelane --manual-pdk --flow CommercialSignoff --run-tag review-classic \
+  "$PROJECT/signoff.yaml"
+cat "$PROJECT/runs/review-classic/09-misc-classicsignoffreport/signoff.rpt"
+```
+
+The [flow](librelane_plugin_hybridflow/flows/commercial_signoff.py) snapshots `resolved.json`, `final/metrics.json` and the primary GDSII, unpowered and powered Verilog netlists and SDC from `final/{gds,nl,pnl,sdc}/`. The import step records SHA-256 hashes in `inputs.json`. Keep the output directory outside the source run. Calibre checks the submitted geometry directly, including its existing fill.
+
+</details>
+
+<details>
+<summary>Reading the ten signoff steps</summary>
+
+| Steps | Evidence |
+| --- | --- |
+| 01 | Classic input copies and hash manifest |
+| 02–04 | Calibre DRC, antenna, raw LVS against the powered netlist and ERC |
+| 05 | Diagnostic LVS and a list of excluded supply-only FILL and TAP instances with empty library CDL definitions |
+| 06 | Calibre xRC SPEF at RCworst and RCbest after a successful device comparison |
+| 07–08 | Tempus SS and FF timing, parasitic annotation, coverage, untested checks and SDF |
+| 09–10 | Signoff report and the final pass or fail decision |
+
+Tempus uses the archived OpenSTA constraints, including their original clock and I/O values. The importer accepts a declarative subset of `write_sdc` and reports unsupported commands with their line numbers. Review `untested.rpt` and `unconstrained.rpt` alongside the timing summaries.
+
+Raw LVS remains a required check even when the diagnostic CDL matches. A completed check with violations returns a nonzero exit status and records `signoff_passed: false` in `final/metrics.json`. If extraction cannot start because device LVS failed, inspect the two LVS reports before resuming.
+
+</details>
 
 ### Stop and Resume a Run
 
