@@ -38,6 +38,11 @@ def signoff_checks(metrics, config, *, classic=False):
         for rc, corner in (("RCworst", "SS"), ("RCbest", "FF")):
             yield check(f"{rc}_nets", "count", metrics.get(f"{corner}_annotated_nets"))
     else:
+        yield check("spyglass_fatals")
+        yield check("spyglass_errors")
+        yield check("spyglass_warnings", "nonnegative")
+        yield check("formality_equivalent", "true")
+        yield check("formality_passing_points", "positive")
         yield check("dc_check_design", "equal", 1)
         yield check("dc_unmapped_cells")
         yield check("dc_clocks", "positive")
@@ -73,6 +78,20 @@ def signoff_checks(metrics, config, *, classic=False):
                 yield check(f"{stage}_{mode}_paths", "positive")
 
     for corner in ("SS", "FF"):
+        if not classic:
+            for tool in ("primetime", "primepower"):
+                yield check(f"{tool}_{corner}_clocks", "positive")
+                yield check(f"{tool}_{corner}_nets", "positive")
+                yield check(f"{tool}_{corner}_unannotated")
+            for mode in ("setup", "hold"):
+                yield check(f"primetime_{corner}_{mode}_slack_ns", "nonnegative")
+                yield check(f"primetime_{corner}_{mode}_tns_ns")
+                yield check(f"primetime_{corner}_{mode}_violations")
+            for field in ("internal", "switching", "leakage"):
+                yield check(f"primepower_{corner}_{field}_uw", "nonnegative")
+            yield check(f"primepower_{corner}_total_uw", "positive")
+            yield check(f"primepower_{corner}_activity_nets", "positive")
+            yield check(f"primepower_{corner}_file_nets", "positive" if config["RUN_VCS"] else "zero")
         yield check(f"{corner}_clocks", "positive")
         yield check(f"{corner}_total_nets", "positive")
         yield check(f"{corner}_annotated_nets", "equal", metrics.get(f"{corner}_total_nets"))
@@ -102,7 +121,7 @@ def signoff_checks(metrics, config, *, classic=False):
 @Step.factory.register()
 class Signoff(ToolStep):
     id = "Checker.Signoff"
-    name = "Check Synthesis, Physical Verification, Timing and Simulation"
+    name = "Check Lint, Equivalence, Implementation, Timing, Simulation and Power"
     inputs = []
     outputs = []
     keys = ["RUN_VCS", "RUN_CTS", "TESTBENCH_COUNT"]

@@ -5,6 +5,7 @@ from librelane.steps import StepError
 
 from librelane_plugin_hybridflow.scripts.vcs.check import check_annotation, check_simulation
 from librelane_plugin_hybridflow.steps.checker import signoff_checks
+from librelane_plugin_hybridflow.steps.prime import parasitic_metrics, power_metrics, timing_metrics
 
 
 class Signoff(unittest.TestCase):
@@ -35,6 +36,43 @@ class Signoff(unittest.TestCase):
         failures = self.failures({**failed, **passed})
         self.assertTrue(failed.keys() <= failures)
         self.assertFalse(passed.keys() & failures)
+
+    def test_commercial_verification_and_activity(self):
+        failures = self.failures({
+            "spyglass_errors": 1, "spyglass_warnings": 3,
+            "formality_equivalent": False, "formality_passing_points": 0,
+            "primetime_SS_setup_slack_ns": -0.001, "primetime_FF_hold_violations": 1,
+            "primepower_SS_total_uw": 0, "primepower_FF_file_nets": 0,
+        })
+        self.assertNotIn("spyglass_warnings", failures)
+        for key in ("spyglass_errors", "formality_equivalent", "formality_passing_points",
+                    "primetime_SS_setup_slack_ns", "primetime_FF_hold_violations",
+                    "primepower_SS_total_uw", "primepower_FF_file_nets", "primepower_SS_unannotated"):
+            self.assertIn(key, failures)
+        vectorless = self.failures({"primepower_FF_file_nets": 0}, RUN_VCS=False)
+        self.assertNotIn("primepower_FF_file_nets", vectorless)
+
+    def test_prime_reports(self):
+        summary = ("No setup violations found.\n\nHold violations\n-------\n"
+                   "WNS -0.12\nTNS -0.19\nNUM 2\n------\n")
+        log = "WORST_SLACK setup 1.2\nWORST_SLACK hold -0.12\n"
+        metrics = timing_metrics(summary, log)
+        self.assertEqual(metrics["setup_slack_ns"], 1.2)
+        self.assertEqual(metrics["setup_violations"], 0)
+        self.assertEqual(metrics["hold_tns_ns"], -0.19)
+        self.assertEqual(metrics["hold_violations"], 2)
+        with self.assertRaises(StepError):
+            timing_metrics("No setup violations found.", log)
+        nets = " - Pin to pin nets | 3 | 0 | 0 | 2 | 1 |\n"
+        self.assertEqual(parasitic_metrics(nets * 2), {"nets": 6, "unannotated": 2})
+        with self.assertRaises(StepError):
+            parasitic_metrics(nets)
+        power = (" -unit uW\nNet Switching Power = 1.1e+01\nCell Internal Power = 2.0\n"
+                 "Cell Leakage Power = 0.01\nTotal Power = 13.01\n")
+        activity = " Nets 40(80.0%) 10(20.0%) 50\n"
+        self.assertEqual(power_metrics(power, activity)["file_nets"], 40)
+        with self.assertRaises(StepError):
+            power_metrics(power.replace("uW", "mW"), activity)
 
     def test_scoreboard(self):
         good = "expected 0d, got 0d (ok )\n"

@@ -37,7 +37,7 @@ class DC(ToolStep):
     keys = ["VERILOG_FILES", "SS_DB", "PNR_SDC_FILE",
             "VERILOG_INCLUDE_DIRS", "VERILOG_DEFINES", "SYNTH_PARAMETERS", *TIMING]
     inputs = []
-    outputs = [DF.nl, DF.synth, DF.ddc, DF.sdc]
+    outputs = [DF.nl, DF.synth, DF.ddc, DF.sdc, DF.svf]
 
     def run(self, state_in, **kwargs):
         self.constraints("PNR_SDC_FILE")
@@ -47,4 +47,5 @@ class DC(ToolStep):
         self.artifact("timing.rpt")
         netlist = self.artifact(self.top + ".v")
         return {DF.nl: netlist, DF.synth: netlist, DF.ddc: self.artifact(self.top + ".ddc"),
+                DF.svf: self.artifact(self.top + ".svf"),
                 DF.sdc: self.artifact(self.top + ".sdc")}, synthesis_metrics(self.directory, log)

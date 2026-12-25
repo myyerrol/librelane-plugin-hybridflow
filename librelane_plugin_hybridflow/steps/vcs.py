@@ -66,6 +66,8 @@ class VCS(ToolStep):
             mode = "max" if self.corner == "SS" else "min"
             flags.extend(["+neg_tchk", "-negdelay", "-sdf",
                           f"{mode}:{scope}:{Path(sdf[self.corner]).absolute()}", "+sdfverbose"])
+            if "$dumpvars" not in bench.read_text():
+                flags.append("+vcs+dumpvars")
             runtime.extend(["+sdfverbose", "+sdf_report"])
         else:
             flags.extend(["+notimingcheck", "+nospecify"])
@@ -96,7 +98,19 @@ class Gate(VCS):
 
 class SDF(Gate):
     inputs = [DF.nl, DF.sdf]
+    outputs = [DF.vcd]
     keys = [*Gate.keys, "SDF_INSTANCE", "CLOCK_PERIOD", "IO_DELAY_CONSTRAINT"]
+
+    def run(self, state_in, **kwargs):
+        views, metrics = super().run(state_in, **kwargs)
+        dumps = [path for path in self.directory.iterdir()
+                 if path.name == "verilog.dump" or path.suffix.lower() == ".vcd"]
+        if len(dumps) != 1:
+            raise StepError(f"Expected one gate-level VCD for {self.corner} in {self.directory}")
+        activity = dict(state_in.get(DF.vcd.id) or {})
+        activity[self.corner] = self.artifact(dumps[0].name)
+        views[DF.vcd] = activity
+        return views, metrics
 
 
 @Step.factory.register()

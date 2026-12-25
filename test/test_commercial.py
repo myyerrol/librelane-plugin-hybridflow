@@ -75,10 +75,11 @@ class CommercialFlow(unittest.TestCase):
         self.assertEqual(
             [step.id for step in plugin.Commercial.Steps],
             [
-                "VCS", "DC", "Innovus.Floorplan", "Innovus.Placement", "Innovus.CTS",
+                "SpyGlass", "VCS", "DC", "Formality", "Innovus.Floorplan", "Innovus.Placement", "Innovus.CTS",
                 "Innovus.Routing", "Calibre.Fill", "Calibre.DRC", "Calibre.Antenna",
                 "Calibre.LVS", "Calibre.XRC", "Tempus.SS", "Tempus.FF",
-                "VCS.Gate", "VCS.SDF.SS", "VCS.SDF.FF", "Checker.Signoff",
+                "PrimeTime.SS", "PrimeTime.FF", "VCS.Gate", "VCS.SDF.SS", "VCS.SDF.FF",
+                "PrimePower.SS", "PrimePower.FF", "Checker.Signoff",
             ],
         )
 
@@ -87,7 +88,7 @@ class CommercialFlow(unittest.TestCase):
         for step in Flow.factory.get("Commercial").Steps:
             with self.subTest(step=step.id):
                 self.assertIs(Step.factory.get(step.id), step)
-                self.assertTrue(set(step.inputs) <= available)
+                self.assertTrue({fmt.id for fmt in step.inputs} <= available)
                 variables = {v.name for v in step.get_all_config_variables()}
                 self.assertTrue(set(step.keys) <= variables)
-                available.update(step.outputs)
+                available.update(fmt.id for fmt in step.outputs)

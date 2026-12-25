@@ -68,16 +68,11 @@ class Tempus(ToolStep):
     def run(self, state_in, **kwargs):
         self.prepare_sdc(state_in)
         corner = self.corner
-        rc = self.rc_corner
-        spef = state_in[DF.spef]
-        if isinstance(spef, dict):
-            if rc not in spef:
-                raise StepError(f"Missing SPEF for {rc}")
-            spef = spef[rc]
+        spef = self.spef_path(state_in, self.rc_corner)
         executable = shutil.which("tempus") or "/opt/eda/cadence/SSV231/bin/tempus"
         output = self.tool([executable, "-no_gui", "-files", SCRIPTS / "tempus/sta.tcl"],
                            TIMING_LIB=Path(self.config["LIB"][corner][0]).absolute(),
-                           SPEF=Path(spef).absolute(), NETLIST=Path(state_in[DF.nl]).absolute(),
+                           SPEF=spef, NETLIST=Path(state_in[DF.nl]).absolute(),
                            CORNER=corner, PATH=cadence_path(), marker="STA_DONE")
         if "(SPEF-1124)" in output:
             raise StepError(f"Invalid capacitor node in {spef}. See {self.get_log_path()}")

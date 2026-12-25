@@ -31,6 +31,7 @@ for variable in [
     Variable("TESTBENCH_COUNT", Optional[int], "Expected number of scoreboard results."),
     Variable("CELL_SUFFIX", str, "Standard cell name suffix.", pdk=True),
     Variable("SS_DB", Path, "Design Compiler slow-corner database.", pdk=True),
+    Variable("FF_DB", Path, "Synopsys fast-corner database.", pdk=True),
     Variable("SS_RC", Path, "Innovus RCworst capacitance table.", pdk=True),
     Variable("FF_RC", Path, "Innovus RCbest capacitance table.", pdk=True),
     Variable("MAP", Path, "Innovus GDS layer map.", pdk=True),

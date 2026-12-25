@@ -10,7 +10,7 @@ from librelane.scripts.odbpy.ioplace_parser import parse
 from librelane.state import DesignFormat, State
 
 from ..scripts.calibre.open_gds import final_gds
-from ..steps import calibre, checker, dc, innovus, rcx, tempus, vcs
+from ..steps import calibre, checker, dc, innovus, prime, rcx, tempus, vcs, verification
 from ..steps.variables import STEP_VARIABLES
 from .runs import matches, run_directory, select
 
@@ -19,14 +19,15 @@ RCX_TOOL = Variable("RCX_TOOL", str, "Parasitic extraction tool (XRC or Innovus)
 
 @Flow.factory.register()
 class Commercial(SequentialFlow):
-    """Implement a design using VCS, DC, Innovus, Calibre and Tempus."""
+    """Implement and verify a design with commercial RTL-to-GDS tools."""
 
     name = "Commercial"
     Steps = [
-        vcs.VCS, dc.DC,
+        verification.SpyGlass, vcs.VCS, dc.DC, verification.Formality,
         innovus.Floorplan, innovus.Placement, innovus.CTS, innovus.Routing,
         calibre.Fill, calibre.DRC, calibre.Antenna, calibre.LVS, rcx.XRC,
-        tempus.SS, tempus.FF, vcs.Gate, vcs.SS, vcs.FF, checker.Signoff,
+        tempus.SS, tempus.FF, prime.TimingSS, prime.TimingFF,
+        vcs.Gate, vcs.SS, vcs.FF, prime.PowerSS, prime.PowerFF, checker.Signoff,
     ]
     config_vars = [
         RCX_TOOL,

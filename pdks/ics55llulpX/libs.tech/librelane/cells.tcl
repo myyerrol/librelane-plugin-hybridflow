@@ -11,6 +11,7 @@ set ::env(CELL_CDLS) [list [file join $cell cdl ${base}_basic.cdl]]
 set slow [file join $cell lib ${base}_ss_v1p08_125c_basic_nldm]
 set fast [file join $cell lib ${base}_ff_v1p32_-40c_basic_nldm]
 set ::env(SS_DB) $slow.db
+set ::env(FF_DB) $fast.db
 dict set ::env(LIB) SS [list $slow.lib]
 dict set ::env(LIB) FF [list $fast.lib]
 

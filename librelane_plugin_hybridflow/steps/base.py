@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 from librelane.common import Path as File, TclUtils, get_tpe
+from librelane.state import DesignFormat as DF
 from librelane.steps import Step, StepError
 
 from .variables import STEP_VARIABLES
@@ -72,6 +73,14 @@ class ToolStep(Step):
         if not path.is_file() or not path.stat().st_size:
             raise StepError(f"Missing or empty output: {path}")
         return File(str(path))
+
+    def spef_path(self, state, rc_corner):
+        spef = state[DF.spef]
+        if isinstance(spef, dict):
+            if rc_corner not in spef:
+                raise StepError(f"Missing SPEF for {rc_corner}")
+            spef = spef[rc_corner]
+        return Path(spef).absolute()
 
     def constraints(self, key):
         # Translate the OpenSTA list operations used by the supplied base SDC.
