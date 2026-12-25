@@ -17,21 +17,25 @@ HybridFlow adds four flows to LibreLane. [Commercial](librelane_plugin_hybridflo
 The flows use LibreLane's configuration and flow APIs. For an open-source implementation, LibreLane's built-in `Classic` flow uses Yosys, OpenROAD, KLayout and Magic.
 
 <details>
-<summary>More about the 17 flow steps and signoff checks</summary>
+<summary>More about the 23 flow steps and signoff checks</summary>
 
 The full flow runs these steps in order with simulation, clock tree synthesis and Calibre xRC enabled.
 
 | Step IDs | Operation |
 | --- | --- |
+| `SpyGlass` | Check the RTL with the `lint/lint_rtl` goal |
 | `VCS` | Simulate the RTL |
 | `DC` | Synthesize the design and check the mapped netlist |
+| `Formality` | Verify the synthesized netlist against the RTL using DC's SVF guidance |
 | `Innovus.Floorplan`, `Innovus.Placement` | Plan the die, place pins, build the power grid and place cells |
 | `Innovus.CTS`, `Innovus.Routing` | Build the clock tree, repair timing, route and export GDSII |
 | `Calibre.Fill`, `Calibre.DRC`, `Calibre.Antenna`, `Calibre.LVS` | Add dummy fill and check design rules, antenna effects, connectivity and electrical rules |
 | `Calibre.XRC` | Extract parasitics from the filled layout |
 | `Tempus.SS`, `Tempus.FF` | Analyze timing and write SDF at both corners |
+| `PrimeTime.SS`, `PrimeTime.FF` | Independently check setup, hold and parasitic annotation on the routed netlist |
 | `VCS.Gate`, `VCS.SDF.SS`, `VCS.SDF.FF` | Simulate the routed netlist at zero, maximum and minimum delay |
-| `Checker.Signoff` | Check synthesis, physical verification, timing and simulation results |
+| `PrimePower.SS`, `PrimePower.FF` | Calculate average internal, switching, leakage and total power at both corners |
+| `Checker.Signoff` | Check lint, equivalence, implementation, timing, simulation and power results |
 
 The [signoff checker](librelane_plugin_hybridflow/steps/checker.py) flags missing measurements and failed checks in `signoff.rpt`. To investigate a failure, open the corresponding numbered step directory and inspect its logs, reports and `state_out.json`.
 
@@ -273,16 +277,18 @@ librelane --manual-pdk --flow Commercial --run-tag review --to DC "$PROJECT/conf
 cat "$PROJECT"/runs/review/*-dc/qor.rpt
 ```
 
-Resume with the same tag, PDK, standard cell library and extraction settings. LibreLane loads the latest saved `state_out.json` from that run. In this example, Innovus starts floorplanning with the netlist produced by Design Compiler.
+Resume with the same tag, PDK, standard cell library and extraction settings. LibreLane loads the latest saved `state_out.json` from that run. Formality checks the mapped netlist against the input RTL before Innovus starts floorplanning.
 
 ```bash
 librelane --manual-pdk --flow Commercial --run-tag review \
-  --from Innovus.Floorplan "$PROJECT/config.yaml"
+  --from Formality "$PROJECT/config.yaml"
 ```
 
 ### Select a Parasitic Extractor
 
-By default, Calibre xRC extracts parasitics from the filled GDSII and CDL after LVS. Tempus reads the RCworst SPEF for the slow corner (SS) and the RCbest SPEF for the fast corner (FF). The resulting timing reports and SDF files capture the effect of interconnect resistance and capacitance at each corner.
+By default, Calibre xRC extracts parasitics from the filled GDSII and CDL after LVS. Tempus, PrimeTime and PrimePower read the RCworst SPEF for the slow corner (SS) and the RCbest SPEF for the fast corner (FF). The PDK adapter must provide `SS_DB` and `FF_DB` matching the two Liberty views. Tempus writes the SDF files used by VCS.
+
+PrimePower uses the gate-level VCD from each corner's SDF simulation. The flow derives the DUT scope from `TESTBENCH_TOP` and `SDF_INSTANCE`. When VCS is disabled, PrimePower estimates switching activity without simulation vectors. The activity report records how many nets received activity from a file. The checker validates the measurements and their inputs. The flow defines no power budget.
 
 To extract from the Innovus routing checkpoint before dummy fill, start a separate run with `RCX_TOOL=Innovus`. When comparing this run with `baseline`, account for both the extraction tool and the presence of dummy fill in the layout.
 
@@ -301,7 +307,7 @@ cat "$RUN_DIR"/*-checker-signoff/signoff.rpt
 python3 -m json.tool "$RUN_DIR/final/metrics.json"
 ```
 
-The report marks failed checks with `FAIL` and diagnostic measurements with `INFO`. For a timing failure, identify the corner and check type in the report, then open `setup.rpt` or `hold.rpt` in the corresponding Tempus step directory. Use `resolved.json` to confirm the clock period, PDK and standard cell library used for that run.
+The report marks failed checks with `FAIL` and diagnostic measurements with `INFO`. For a timing failure, identify the corner and check type in the report, then open `setup.rpt` or `hold.rpt` in the corresponding Tempus or PrimeTime step directory. Review `verification.rpt` in the Formality directory for compare points and `activity.rpt` and `power.rpt` in each PrimePower directory for power estimates. Use `resolved.json` to confirm the clock period, PDK and standard cell library used for that run.
 
 The `final/` directory contains the exported files available at the last completed stage. A full run includes the following files and directories.
 
@@ -313,6 +319,8 @@ final/
 ├── sdc/          Timing constraints
 ├── spef/         Extracted parasitics by RC corner
 ├── sdf/          Delays by timing corner
+├── svf/          Synthesis guidance for Formality
+├── vcd/          Switching activity by timing corner when VCS is enabled
 ├── metrics.json  Combined flow metrics
 └── metrics.csv   The same metrics in CSV format
 ```
