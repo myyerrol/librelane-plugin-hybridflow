@@ -95,15 +95,3 @@ class Routing(Innovus):
         for fmt, extension in [(DF.nl, ".v"), (DF.pnl, ".pg.v"), (DF.def_, ".def"), (DF.gds, ".gds")]:
             views[fmt] = self.artifact(self.top + extension)
         return views, metrics
-
-
-@Step.factory.register()
-class RCX(Innovus):
-    id = "Innovus.RCX"
-    name = "Parasitic Resistance/Capacitance Extraction"
-    outputs = [DF.spef]
-
-    def run(self, state_in, **kwargs):
-        self.execute(state_in)
-        return {DF.spef: {"RCworst": self.artifact(self.top + ".max.spef"),
-                          "RCbest": self.artifact(self.top + ".min.spef")}}, {}

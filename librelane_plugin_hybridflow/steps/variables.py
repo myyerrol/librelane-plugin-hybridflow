@@ -33,11 +33,13 @@ for variable in [
     Variable("SS_DB", Path, "Design Compiler slow-corner database.", pdk=True),
     Variable("FF_DB", Path, "Synopsys fast-corner database.", pdk=True),
     Variable("TT_DB", Optional[Path], "Synopsys nominal database.", pdk=True),
+    Variable("STA_TOOL", str, "Primary STA and SDF engine (PrimeTime or Tempus).", default="PrimeTime"),
+    Variable("RUN_STA_CORRELATION", bool, "Run both STA engines and compare their results.", default=False),
     Variable("STA_CORRELATION_LIMIT_PS", Optional[Decimal], "Maximum matched-path slack difference in ps."),
     Variable("STA_PULSE_WAIVERS", Optional[dict[str, str]], "Exact corner:pin to reviewed reset pulse waiver reason."),
     Variable("FP_DEFAULT_UTIL", Decimal, "Default core utilization percentage.", pdk=True),
     Variable("FP_CORE_MARGINS", list[Decimal], "Left, bottom, right and top core margins in microns.", pdk=True),
-    Variable("RCX_TOOL", str, "Parasitic extraction tool (XRC or Innovus).", default="XRC"),
+    Variable("RCX_TOOL", str, "Signoff extractor (Calibre XRC).", default="XRC"),
     Variable("POWER_BUDGET_UW", Optional[Decimal], "Maximum average power per SS or FF view in microwatts."),
     Variable("POWER_MIN_ACTIVITY_PCT", Optional[Decimal], "Minimum file-annotated net percentage per power view."),
     Variable("RAIL_MIN_VOLTAGE", Optional[Decimal], "Minimum allowed effective SS supply in volts."),
@@ -50,3 +52,9 @@ for variable in [
     Variable("LVS", Path, "Calibre LVS and ERC deck.", pdk=True),
 ]:
     STEP_VARIABLES[variable.name] = variable
+
+
+def timing_engines(config):
+    if config.get("RUN_STA_CORRELATION", False):
+        return ("Tempus", "PrimeTime")
+    return (config.get("STA_TOOL", "PrimeTime"),)

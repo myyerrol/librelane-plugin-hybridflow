@@ -19,7 +19,7 @@ The flows use LibreLane's configuration and flow APIs. For an open-source implem
 <details>
 <summary>More about the Commercial steps and signoff checks</summary>
 
-The full flow runs these steps in order with simulation, clock tree synthesis and Calibre xRC enabled.
+The default five-view Commercial flow runs 30 steps with simulation and clock tree synthesis enabled. Enabling timing correlation adds five Tempus views and one comparison step.
 
 | Step IDs | Operation |
 | --- | --- |
@@ -33,9 +33,9 @@ The full flow runs these steps in order with simulation, clock tree synthesis an
 | `Calibre.Fill`, `Calibre.DRC`, `Calibre.Antenna`, `Calibre.LVS` | Add dummy fill and check design rules, antenna effects, connectivity and electrical rules |
 | `Calibre.XRC` | Extract parasitics from the filled layout |
 | `Calibre.XRC.Typical` | Extract the nominal 25 °C SPEF when TT is selected |
-| `Tempus.*` | Analyze setup, hold and coverage and write one SDF per selected view |
-| `PrimeTime.*` | Independently check setup, hold, constraints, coverage and parasitic annotation |
-| `Checker.TimingCorrelation` | Compare the same timing views across both tools |
+| `Tempus.*` | Optional timing analysis for comparison or as the primary STA and SDF engine |
+| `PrimeTime.*` | Check setup, hold, constraints, coverage and parasitic annotation and write SDF by default |
+| `Checker.TimingCorrelation` | Compare both tools when `RUN_STA_CORRELATION` is enabled |
 | `PrimeTime.SI.SS`, `PrimeTime.SI.FF` | Retain coupling for crosstalk delay and static noise analysis |
 | `VCS.Gate`, `VCS.SDF.SS`, `VCS.SDF.FF` | Simulate the routed netlist at zero, maximum and minimum delay |
 | `PrimePower.SS`, `PrimePower.FF` | Calculate average internal, switching, leakage and total power at both corners |
@@ -304,17 +304,43 @@ For relative sizing, Innovus derives dimensions from the design, `FP_CORE_UTIL` 
 | `FF_RCworst` | FF | RCworst, 125 °C |
 | `TT` | TT | TYP, 25 °C, Calibre xRC only |
 
-`correlation.tsv` records PrimeTime minus Tempus in picoseconds, critical path identity, failing endpoints, clock counts and annotation coverage. An optional `STA_CORRELATION_LIMIT_PS` applies to slack when the reported path group, startpoint, endpoint and endpoint transition agree. Differences between distinct worst paths are listed separately.
+### Select the Timing Engine
 
-### Select a Parasitic Extractor
+Calibre xRC extracts signoff parasitics from the filled GDSII and CDL after LVS. Innovus estimates RC during implementation. Existing projects may specify `RCX_TOOL: XRC` or omit it. The PDK adapter supplies `SS_DB` and `FF_DB` matching the Liberty views, plus `TT_DB` for nominal PrimeTime timing.
 
-By default, Calibre xRC extracts parasitics from the filled GDSII and CDL after LVS. Tempus, PrimeTime and PrimePower read the RCworst SPEF for the slow corner (SS) and the RCbest SPEF for the fast corner (FF). The PDK adapter must provide `SS_DB` and `FF_DB` matching the two Liberty views. Tempus writes the SDF files used by VCS.
+The primary engine writes one SDF per selected view. VCS uses the SS maximum and FF minimum delays. PrimeTime includes preset and clear delays and preserves negative timing checks with SDF 3.0 SETUPHOLD and RECREM records. The default project settings are
 
-PrimePower uses the gate-level VCD from each corner's SDF simulation. The flow derives the DUT scope from `TESTBENCH_TOP` and `SDF_INSTANCE`. When VCS is disabled, PrimePower estimates switching activity without simulation vectors. The activity report records how many nets received activity from a file. The checker validates the measurements and their inputs. Set `POWER_BUDGET_UW` to enforce a maximum average power in each view, and `POWER_MIN_ACTIVITY_PCT` to enforce the fraction of nets with file activity. Both thresholds are optional. A positive activity threshold requires simulation data.
+```yaml
+STA_TOOL: PrimeTime
+RUN_STA_CORRELATION: false
+```
+
+| `STA_TOOL` | `RUN_STA_CORRELATION` | STA engines | VCS SDF source | PrimeTime SI |
+| --- | --- | --- | --- | --- |
+| `PrimeTime` | `false` | PrimeTime | PrimeTime | SS and FF |
+| `Tempus` | `false` | Tempus | Tempus | Skipped |
+| `PrimeTime` | `true` | Tempus and PrimeTime | PrimeTime | SS and FF |
+| `Tempus` | `true` | Tempus and PrimeTime | Tempus | SS and FF |
+
+Use a fresh run when changing the timing engine or enabling comparison. PrimePower uses `pt_shell` in every configuration. To compare both engines with the default SDF source, run
+
+```bash
+librelane --manual-pdk --flow Commercial -c RUN_STA_CORRELATION=true "$PROJECT/config.yaml"
+```
+
+To run Tempus as the sole STA engine, use
+
+```bash
+librelane --manual-pdk --flow Commercial -c STA_TOOL=Tempus "$PROJECT/config.yaml"
+```
+
+With comparison enabled, `correlation.tsv` records PrimeTime minus Tempus in picoseconds, critical path identity, failing endpoints, clock counts and annotation coverage. Set `STA_CORRELATION_LIMIT_PS` only in this mode. The limit applies to slack when the reported path group, startpoint, endpoint and endpoint transition agree. Differences between distinct worst paths are listed separately. Both engines contribute to the signoff decision.
 
 ### Review Signal Integrity and Power
 
-PrimeTime SI reads each primary SPEF with coupling retained. The step records coupled net counts, timing changes, early and late bottleneck rankings, internal victim and aggressor details, and static noise violations. Default noise margins trigger `REVIEW`. Missing margins and violations fail the checker. The following example applies project limits in microwatts and percent.
+PrimePower uses the gate-level VCD from each corner's SDF simulation. The flow derives the DUT scope from `TESTBENCH_TOP` and `SDF_INSTANCE`. When VCS is disabled, PrimePower estimates switching activity without simulation vectors. The activity report records how many nets received activity from a file. The checker validates the measurements and their inputs. Set `POWER_BUDGET_UW` to enforce a maximum average power in each view, and `POWER_MIN_ACTIVITY_PCT` to enforce the fraction of nets with file activity. Both thresholds are optional. A positive activity threshold requires simulation data.
+
+When enabled, PrimeTime SI reads each primary SPEF with coupling retained. The step records coupled net counts, timing changes, early and late bottleneck rankings, internal victim and aggressor details, and static noise violations. Default noise margins trigger `REVIEW`. Missing margins and violations fail the checker. The following example applies project limits in microwatts and percent.
 
 ```bash
 librelane --manual-pdk --flow Commercial \
@@ -323,14 +349,7 @@ librelane --manual-pdk --flow Commercial \
 
 With Calibre xRC, keep the original `RCworst/raw.spef` beside the timing SPEF when resuming. The rail check uses its supply ports as ideal sources, the extracted resistances at 125 °C and constant loads derived from Voltus at 1.08 V. Spectre computes the DC operating point. `voltage.tsv` lists effective supply by instance and `branches.tsv` lists absolute branch currents. Set `RAIL_MIN_VOLTAGE` in volts to enforce an effective supply floor.
 
-The adapter reads the 110 °C DC limits from `RAIL_EM_MANUAL` with `pdftotext`. SPEF omits layer and cut geometry, so the screen compares every branch against the minimum-width metal bound and the single-cut via limit. Exceedances require geometry review. This block-level estimate excludes package impedance, dynamic droop, temperature extrapolation and foundry EM qualification. The Innovus extractor path skips the two rail steps because it supplies signal parasitics only.
-
-To extract from the Innovus routing checkpoint before dummy fill, start a separate run with `RCX_TOOL=Innovus`. When comparing this run with `baseline`, account for both the extraction tool and the presence of dummy fill in the layout.
-
-```bash
-librelane --manual-pdk --flow Commercial --run-tag prefill \
-  -c RCX_TOOL=Innovus "$PROJECT/config.yaml"
-```
+The adapter reads the 110 °C DC limits from `RAIL_EM_MANUAL` with `pdftotext`. SPEF omits layer and cut geometry, so the screen compares every branch against the minimum-width metal bound and the single-cut via limit. Exceedances require geometry review. This block-level estimate excludes package impedance, dynamic droop, temperature extrapolation and foundry EM qualification.
 
 ### Inspect Outputs and Signoff
 
@@ -342,7 +361,7 @@ cat "$RUN_DIR"/*-checker-signoff/signoff.rpt
 python3 -m json.tool "$RUN_DIR/final/metrics.json"
 ```
 
-A clock or asynchronous reset path is listed separately from an unconstrained data endpoint. The Tempus `review.rpt` lists the affected pins. The checker compares untested pulse-width counts with PrimeTime and reports `REVIEW` while any pulse checks remain unresolved. In that state `signoff_passed` is false. For an independently verified asynchronous reset, `STA_PULSE_WAIVERS` maps an exact `corner:instance/pin` to its review reason. A waiver only applies to that reset pin and the missing endpoint clock diagnosis. The original counts stay visible.
+A clock or asynchronous reset path is listed separately from an unconstrained data endpoint. Each active STA engine lists affected pins in `review.rpt`. PrimeTime records edge and delay details in `unconstrained.rpt` and counts distinct startpoint and endpoint pairs. The checker reports `REVIEW` while any pulse checks remain unresolved. In that state `signoff_passed` is false. For an independently verified asynchronous reset, `STA_PULSE_WAIVERS` maps an exact `corner:instance/pin` to its review reason. A waiver only applies to that reset pin and the missing endpoint clock diagnosis. The original counts stay visible.
 
 The run-level `report.md` summarizes each category, lists every recorded measurement and decision, and links to native evidence and deliverables. A failed signoff returns a nonzero exit code and preserves the decision in `final/metrics.json`. A partial run has an `INCOMPLETE` report. The optional English `report_ai.md` is a separate engineering review written by an agent following [AGENTS.md](AGENTS.md).
 

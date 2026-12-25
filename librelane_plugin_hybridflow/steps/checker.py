@@ -5,6 +5,7 @@ import math
 from librelane.steps import Step, DeferredStepError
 
 from .base import ToolStep
+from .variables import timing_engines
 
 
 def signoff_checks(metrics, config, *, classic=False):
@@ -41,20 +42,19 @@ def signoff_checks(metrics, config, *, classic=False):
         yield check("spyglass_fatals")
         yield check("spyglass_errors")
         yield check("spyglass_warnings", "nonnegative")
-        if config.get("RCX_TOOL", "XRC").lower() == "xrc":
-            yield check("voltus_instances", "count", metrics.get("rail_instances"))
-            for field in ("voltus_total_uw", "rail_current_ua", "rail_branches", "rail_peak_branch_ua",
-                          "rail_metal_limit_ua", "rail_via_limit_ua", "rail_min_voltage_v"):
-                yield check(field, "positive")
-            for rail in ("VDD", "VSS"):
-                for field in ("max", "mean"):
-                    yield check(f"rail_{rail}_{field}_mv", "nonnegative")
-            for kind in ("metal", "via"):
-                yield check(f"rail_{kind}_candidates")
-            minimum = config.get("RAIL_MIN_VOLTAGE")
-            if minimum is not None:
-                voltage = metrics.get("rail_min_voltage_v")
-                yield "rail_min_voltage_target_v", minimum, voltage is not None and voltage >= minimum
+        yield check("voltus_instances", "count", metrics.get("rail_instances"))
+        for field in ("voltus_total_uw", "rail_current_ua", "rail_branches", "rail_peak_branch_ua",
+                      "rail_metal_limit_ua", "rail_via_limit_ua", "rail_min_voltage_v"):
+            yield check(field, "positive")
+        for rail in ("VDD", "VSS"):
+            for field in ("max", "mean"):
+                yield check(f"rail_{rail}_{field}_mv", "nonnegative")
+        for kind in ("metal", "via"):
+            yield check(f"rail_{kind}_candidates")
+        minimum = config.get("RAIL_MIN_VOLTAGE")
+        if minimum is not None:
+            voltage = metrics.get("rail_min_voltage_v")
+            yield "rail_min_voltage_target_v", minimum, voltage is not None and voltage >= minimum
         yield check("formality_equivalent", "true")
         yield check("formality_passing_points", "positive")
         yield check("formality_unmatched_points")
@@ -96,69 +96,74 @@ def signoff_checks(metrics, config, *, classic=False):
                 yield check(f"{stage}_{mode}_paths", "positive")
 
     corners = ("SS", "FF") if classic else config.get("STA_CORNERS", ("SS", "FF"))
+    engines = ("Tempus",) if classic else timing_engines(config)
     for corner in corners:
-        if not classic:
+        if len(engines) == 2:
             yield check(f"correlation_{corner}_issues")
-            for field in ("sdc_issues", "constraint_violations", "checks_violated", "checks_untested"):
-                yield check(f"primetime_{corner}_{field}")
-            yield check(f"primetime_{corner}_checks_total", "positive")
             yield check(f"primetime_{corner}_pulse_width_untested", "equal",
                         metrics.get(f"{corner}_pulse_width_untested"))
-            yield check(f"{corner}_pulse_width_pending", "nonnegative")
-            yield check(f"{corner}_unconstrained_other")
-            tools = ("primetime", "primepower") if corner in ("SS", "FF") else ("primetime",)
-            for tool in tools:
-                yield check(f"{tool}_{corner}_clocks", "positive")
-                yield check(f"{tool}_{corner}_nets", "positive")
-                yield check(f"{tool}_{corner}_unannotated")
+        for engine in engines:
+            prefix = f"primetime_{corner}" if engine == "PrimeTime" else corner
+            yield check(f"{prefix}_clocks", "positive")
+            if engine == "PrimeTime":
+                yield check(f"{prefix}_nets", "positive")
+                yield check(f"{prefix}_unannotated")
+                yield check(f"{prefix}_checks_total", "positive")
+                yield check(f"{prefix}_constraint_violations")
+            else:
+                yield check(f"{prefix}_total_nets", "positive")
+                yield check(f"{prefix}_annotated_nets", "equal", metrics.get(f"{prefix}_total_nets"))
+            if not classic:
+                yield check(f"{prefix}_pulse_width_pending", "nonnegative")
+                yield check(f"{prefix}_unconstrained_other")
+            for key in ("unconstrained_paths", "pulse_width_untested"):
+                yield check(f"{prefix}_{key}", "nonnegative")
+            for key in ("sdc_issues", "max_transition", "max_capacitance", "max_fanout",
+                        "unconstrained_data_paths", "checks_violated", "checks_untested"):
+                yield check(f"{prefix}_{key}")
             for mode in ("setup", "hold"):
-                yield check(f"primetime_{corner}_{mode}_slack_ns", "nonnegative")
-                yield check(f"primetime_{corner}_{mode}_tns_ns")
-                yield check(f"primetime_{corner}_{mode}_violations")
-            if corner in ("SS", "FF"):
-                for field in ("internal", "switching", "leakage"):
-                    yield check(f"primepower_{corner}_{field}_uw", "nonnegative")
-                yield check(f"primepower_{corner}_total_uw", "positive")
-                yield check(f"primepower_{corner}_activity_nets", "positive")
-                yield check(f"primepower_{corner}_file_nets", "positive" if config["RUN_VCS"] else "zero")
-                yield check(f"si_{corner}_pulse_width_untested", "equal",
-                            metrics.get(f"primetime_{corner}_pulse_width_untested"))
-                for field in ("iterations", "coupled_nets"):
-                    yield check(f"si_{corner}_{field}", "positive")
-                yield check(f"si_{corner}_nets", "equal", metrics.get(f"primetime_{corner}_nets"))
-                for field in ("unannotated", "sdc_issues", "constraint_violations", "checks_violated",
-                              "checks_untested", "missing_above_low", "missing_below_high",
-                              "noise_above_low_violations", "noise_below_high_violations"):
-                    yield check(f"si_{corner}_{field}")
-                for region in ("above_low", "below_high"):
-                    yield check(f"si_{corner}_default_{region}", "nonnegative")
-                for mode in ("setup", "hold"):
-                    yield check(f"si_{corner}_{mode}_slack_ns", "nonnegative")
-                    yield check(f"si_{corner}_{mode}_tns_ns")
-                    yield check(f"si_{corner}_{mode}_violations")
-                total = metrics.get(f"primepower_{corner}_total_uw")
-                budget = config.get("POWER_BUDGET_UW")
-                if budget is not None:
-                    yield f"primepower_{corner}_budget_uw", budget, total is not None and total <= budget
-                nets = metrics.get(f"primepower_{corner}_activity_nets")
-                annotated = metrics.get(f"primepower_{corner}_file_nets")
-                floor = config.get("POWER_MIN_ACTIVITY_PCT") or 0
-                pct = None
-                if isinstance(nets, (int, Decimal)) and nets > 0 and isinstance(annotated, (int, Decimal)):
-                    pct = 100 * Decimal(annotated) / Decimal(nets)
-                yield f"primepower_{corner}_activity_pct", pct, pct is not None and floor <= pct <= 100
-        yield check(f"{corner}_clocks", "positive")
-        yield check(f"{corner}_total_nets", "positive")
-        yield check(f"{corner}_annotated_nets", "equal", metrics.get(f"{corner}_total_nets"))
-        for key in ("unconstrained_paths", "pulse_width_untested"):
-            yield check(f"{corner}_{key}", "nonnegative")
-        for key in ("sdc_issues", "max_transition", "max_capacitance", "max_fanout",
-                    "unconstrained_data_paths", "checks_violated", "checks_untested"):
-            yield check(f"{corner}_{key}")
-        for mode in ("setup", "hold"):
-            yield check(f"{corner}_{mode}_slack_ns", "nonnegative")
-            yield check(f"{corner}_{mode}_tns_ns")
-            yield check(f"{corner}_{mode}_violations")
+                yield check(f"{prefix}_{mode}_slack_ns", "nonnegative")
+                yield check(f"{prefix}_{mode}_tns_ns")
+                yield check(f"{prefix}_{mode}_violations")
+
+        if classic or corner not in ("SS", "FF"):
+            continue
+        if "PrimeTime" in engines:
+            yield check(f"si_{corner}_pulse_width_untested", "equal",
+                        metrics.get(f"primetime_{corner}_pulse_width_untested"))
+            for field in ("iterations", "coupled_nets"):
+                yield check(f"si_{corner}_{field}", "positive")
+            yield check(f"si_{corner}_nets", "equal", metrics.get(f"primetime_{corner}_nets"))
+            for field in ("unannotated", "sdc_issues", "constraint_violations", "checks_violated",
+                          "checks_untested", "missing_above_low", "missing_below_high",
+                          "noise_above_low_violations", "noise_below_high_violations"):
+                yield check(f"si_{corner}_{field}")
+            for region in ("above_low", "below_high"):
+                yield check(f"si_{corner}_default_{region}", "nonnegative")
+            for mode in ("setup", "hold"):
+                yield check(f"si_{corner}_{mode}_slack_ns", "nonnegative")
+                yield check(f"si_{corner}_{mode}_tns_ns")
+                yield check(f"si_{corner}_{mode}_violations")
+
+        yield check(f"primepower_{corner}_clocks", "positive")
+        yield check(f"primepower_{corner}_nets", "positive")
+        yield check(f"primepower_{corner}_unannotated")
+        for field in ("internal", "switching", "leakage"):
+            yield check(f"primepower_{corner}_{field}_uw", "nonnegative")
+        yield check(f"primepower_{corner}_total_uw", "positive")
+        yield check(f"primepower_{corner}_activity_nets", "positive")
+        yield check(f"primepower_{corner}_file_nets", "positive" if config["RUN_VCS"] else "zero")
+        total = metrics.get(f"primepower_{corner}_total_uw")
+        budget = config.get("POWER_BUDGET_UW")
+        if budget is not None:
+            yield f"primepower_{corner}_budget_uw", budget, total is not None and total <= budget
+        nets = metrics.get(f"primepower_{corner}_activity_nets")
+        annotated = metrics.get(f"primepower_{corner}_file_nets")
+        floor = config.get("POWER_MIN_ACTIVITY_PCT") or 0
+        pct = None
+        if isinstance(nets, (int, Decimal)) and nets > 0 and isinstance(annotated, (int, Decimal)):
+            pct = 100 * Decimal(annotated) / Decimal(nets)
+        yield f"primepower_{corner}_activity_pct", pct, pct is not None and floor <= pct <= 100
 
     if not classic and config["RUN_VCS"]:
         expected = config["TESTBENCH_COUNT"]
@@ -179,11 +184,12 @@ class Signoff(ToolStep):
     name = "Check Lint, Equivalence, Implementation, Timing, Simulation and Power"
     inputs = []
     outputs = []
-    keys = ["RUN_VCS", "RUN_CTS", "TESTBENCH_COUNT", "RCX_TOOL", "RAIL_MIN_VOLTAGE",
+    keys = ["RUN_VCS", "RUN_CTS", "TESTBENCH_COUNT", "STA_TOOL", "RUN_STA_CORRELATION", "RAIL_MIN_VOLTAGE",
             "POWER_BUDGET_UW", "POWER_MIN_ACTIVITY_PCT"]
 
-    def write_report(self, checks, *, overall=False):
+    def write_report(self, checks):
         failures = []
+        review = False
         path = self.directory / "signoff.rpt"
         with path.open("w") as report:
             for key, value, passed in checks:
@@ -193,24 +199,19 @@ class Signoff(ToolStep):
                 status = "INFO" if diagnostic or key == "empty_cells" else "PASS"
                 if key.endswith(("_pulse_width_pending", "_default_above_low", "_default_below_high")) and value:
                     status = "REVIEW"
+                    review = True
                 if not passed:
                     status = "FAIL"
                     failures.append(key)
                 report.write(f"{status} {key} = {value if value is not None else 'missing'}\n")
-            if overall:
-                report.write("Overall " + ("FAIL" if failures else "PASS") + "\n")
-        return failures
+            overall = "REVIEW" if review else "PASS"
+            if failures:
+                overall = "FAIL"
+            report.write(f"Overall {overall}\n")
+        return failures, overall
 
     def run(self, state_in, **kwargs):
-        failures = self.write_report(signoff_checks(state_in.metrics, self.config))
-        pending = any(state_in.metrics.get(f"{corner}_pulse_width_pending") for corner in self.config["STA_CORNERS"])
-        defaults = any(state_in.metrics.get(f"si_{corner}_default_{region}")
-                       for corner in ("SS", "FF") for region in ("above_low", "below_high"))
-        status = "REVIEW" if pending or defaults else "PASS"
-        if failures:
-            status = "FAIL"
-        with (self.directory / "signoff.rpt").open("a") as report:
-            report.write(f"Overall {status}\n")
+        failures, status = self.write_report(signoff_checks(state_in.metrics, self.config))
         # Persist the verdict before Commercial raises on a failed decision.
         return {}, {"signoff_passed": status == "PASS", "signoff_status": status,
                     "signoff_failure_count": len(failures)}
@@ -224,7 +225,7 @@ class ClassicReport(Signoff):
 
     def run(self, state_in, **kwargs):
         checks = signoff_checks(state_in.metrics, self.config, classic=True)
-        failures = self.write_report(checks, overall=True)
+        failures, _ = self.write_report(checks)
         return {}, {"signoff_passed": not failures, "signoff_failure_count": len(failures)}
 
 

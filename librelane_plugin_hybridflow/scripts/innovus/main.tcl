@@ -26,8 +26,6 @@ if {$phase in {placement cts routing}} {
     report_area > area.rpt
     report_power -outfile power.rpt
 }
-if {$phase ne "rcx"} {
-    saveDesign $phase.enc -tgz
-}
+saveDesign $phase.enc -tgz
 puts INNOVUS_DONE
 exit

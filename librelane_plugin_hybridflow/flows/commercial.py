@@ -10,11 +10,9 @@ from librelane.state import DesignFormat, State
 
 from ..scripts.calibre.open_gds import final_gds
 from ..steps import calibre, checker, correlation, dc, innovus, prime, rail, rcx, tempus, vcs, verification, voltus
-from ..steps.variables import STEP_VARIABLES
+from ..steps.variables import STEP_VARIABLES, timing_engines
 from ..commercial_report import write_commercial_report
 from .runs import matches, run_directory, select
-
-RCX_TOOL = STEP_VARIABLES["RCX_TOOL"]
 
 
 @Flow.factory.register()
@@ -33,7 +31,9 @@ class Commercial(SequentialFlow):
         voltus.StaticPower, rail.StaticRail, checker.Signoff,
     ]
     config_vars = [
-        RCX_TOOL,
+        STEP_VARIABLES["RCX_TOOL"],
+        STEP_VARIABLES["STA_TOOL"],
+        STEP_VARIABLES["RUN_STA_CORRELATION"],
         STEP_VARIABLES["RUN_VCS"],
         STEP_VARIABLES["ICS55_ROOT"],
         STEP_VARIABLES["RUN_CTS"],
@@ -46,34 +46,34 @@ class Commercial(SequentialFlow):
         cfg = self.config
         if cfg["FP_CORE_UTIL"] is None and not cfg["DIE_AREA"]:
             cfg = cfg.copy(FP_CORE_UTIL=cfg["FP_DEFAULT_UTIL"])
-        engine = cfg.get("RCX_TOOL", RCX_TOOL.default).lower()
-        if engine == "innovus":
-            # Innovus extracts from the routed checkpoint before dummy fill.
-            self.Steps.remove(rcx.XRC)
-            self.Steps.remove(voltus.StaticPower)
-            self.Steps.remove(rail.StaticRail)
-            self.Steps.insert(self.Steps.index(innovus.Routing) + 1, innovus.RCX)
-        elif engine != "xrc":
-            raise ValueError("RCX_TOOL must be XRC or Innovus.")
+        if cfg.get("RCX_TOOL", "XRC").lower() != "xrc":
+            raise ValueError("Commercial requires Calibre xRC. Remove RCX_TOOL or set it to XRC.")
+        primary = {"primetime": "PrimeTime", "tempus": "Tempus"}.get(cfg.get("STA_TOOL", "PrimeTime").lower())
+        if primary is None:
+            raise ValueError("STA_TOOL must be PrimeTime or Tempus.")
+        cfg = cfg.copy(RCX_TOOL="XRC", STA_TOOL=primary, RUN_STA_CORRELATION=cfg.get("RUN_STA_CORRELATION", False))
+        enabled = timing_engines(cfg)
         corners = list(cfg["STA_CORNERS"])
         available = {step.corner for step in self.Steps if issubclass(step, tempus.Tempus)}
         if not {"SS", "FF"} <= set(corners) <= available or len(corners) != len(set(corners)):
             raise ValueError(f"STA_CORNERS requires SS and FF and supports {sorted(available)}.")
-        if engine == "innovus" and "TT" in corners:
-            corners.remove("TT")
-            cfg = cfg.copy(STA_CORNERS=corners)
+        if not cfg["RUN_STA_CORRELATION"]:
+            self.Steps.remove(correlation.TimingCorrelation)
         if "TT" not in corners:
             self.Steps.remove(rcx.Typical)
-        elif not cfg["TT_DB"]:
+        elif "PrimeTime" in enabled and not cfg["TT_DB"]:
             raise ValueError("TT timing requires TT_DB.")
         self.Steps = [step for step in self.Steps
-                      if not issubclass(step, (tempus.Tempus, prime.PrimeTime)) or step.corner in corners]
+                      if not issubclass(step, (tempus.Tempus, prime.PrimeTime))
+                      or (step.corner in corners and step.id.split(".")[0] in enabled)]
         budget = cfg["POWER_BUDGET_UW"]
         if budget is not None and budget <= 0:
             raise ValueError("POWER_BUDGET_UW must be positive.")
         if not 0 <= (cfg["POWER_MIN_ACTIVITY_PCT"] or 0) <= 100:
             raise ValueError("POWER_MIN_ACTIVITY_PCT must be between 0 and 100.")
         limit = cfg["STA_CORRELATION_LIMIT_PS"]
+        if limit is not None and not cfg["RUN_STA_CORRELATION"]:
+            raise ValueError("STA_CORRELATION_LIMIT_PS requires RUN_STA_CORRELATION=true.")
         if limit is not None and limit < 0:
             raise ValueError("STA_CORRELATION_LIMIT_PS must be nonnegative.")
         top = cfg["DESIGN_NAME"]

@@ -62,8 +62,6 @@ def timing_metrics(directory, output, corner):
 def coverage_review(directory, corner, waivers, metrics):
     report = (directory / "untested.rpt").read_text()
     pulses = re.findall(r"^\s*(\S+)\s+.*?\bPulseWidth\s+UNTESTED\s+(.+)$", report, re.M)
-    if len(pulses) != metrics[f"{corner}_pulse_width_untested"]:
-        raise StepError(f"Incomplete pulse-width details for {corner}")
     paths = (directory / "unconstrained.rpt").read_text()
     groups = {"clock": 0, "reset": 0, "other": 0}
     lines = []
@@ -75,18 +73,27 @@ def coverage_review(directory, corner, waivers, metrics):
         group = {"CK": "clock", "RN": "reset", "SN": "reset"}.get(pin, "other")
         groups[group] += 1
         lines.append(f"{group} {source} -> {endpoint}")
+    metrics[f"{corner}_pulse_width_pending"] = review_pulses(
+        directory, corner, waivers, pulses, metrics[f"{corner}_pulse_width_untested"], lines
+    )
+    for group, count in groups.items():
+        metrics[f"{corner}_unconstrained_{group}"] = count
+
+
+def review_pulses(directory, corner, waivers, pulses, expected, lines):
+    if len(pulses) != expected:
+        raise StepError(f"Incomplete pulse-width details for {corner}")
     pending = 0
     for pin, cause in pulses:
         reason = waivers.get(f"{corner}:{pin}", "").strip()
-        if reason and pin.endswith(("/RN", "/SN")) and cause.strip() == "No endpoint clock":
+        missing_clock = cause.strip() in ("No endpoint clock", "no_clock", "no_endpoint_clock")
+        if reason and pin.endswith(("/RN", "/SN")) and missing_clock:
             lines.append(f"WAIVED {pin} {cause.strip()} | {reason}")
         else:
             pending += 1
             lines.append(f"REVIEW {pin} {cause.strip()}")
     (directory / "review.rpt").write_text("\n".join(lines) + "\n")
-    metrics[f"{corner}_pulse_width_pending"] = pending
-    for group, count in groups.items():
-        metrics[f"{corner}_unconstrained_{group}"] = count
+    return pending
 
 
 class Tempus(ToolStep):
@@ -101,10 +108,11 @@ class Tempus(ToolStep):
         corner = self.corner
         spef = self.spef_path(state_in, self.rc_corner)
         executable = shutil.which("tempus") or "/opt/eda/cadence/SSV231/bin/tempus"
+        write_sdf = self.config.get("STA_TOOL", "Tempus") == "Tempus"
         output = self.tool([executable, "-no_gui", "-files", SCRIPTS / "tempus/sta.tcl"],
                            TIMING_LIB=Path(self.config["LIB"][corner][0]).absolute(),
                            SPEF=spef, NETLIST=Path(state_in[DF.nl]).absolute(),
-                           CORNER=corner, PATH=cadence_path(), marker="STA_DONE")
+                           CORNER=corner, WRITE_SDF=int(write_sdf), PATH=cadence_path(), marker="STA_DONE")
         if "(SPEF-1124)" in output:
             raise StepError(f"Invalid capacitor node in {spef}. See {self.get_log_path()}")
         metrics = timing_metrics(self.directory, output, corner)
@@ -112,6 +120,8 @@ class Tempus(ToolStep):
             paths = path_metrics(self.directory, "Tempus")
             metrics.update({f"{corner}_{key}": value for key, value in paths.items()})
             coverage_review(self.directory, corner, self.config["STA_PULSE_WAIVERS"] or {}, metrics)
+        if not write_sdf:
+            return {}, metrics
         sdf = dict(state_in.get(DF.sdf.id) or {})
         sdf[corner] = self.artifact(f"{self.top}.{corner}.sdf")
         return {DF.sdf: sdf}, metrics
@@ -121,7 +131,7 @@ class Tempus(ToolStep):
 class SS(Tempus):
     id = "Tempus.SS"
     name = "Post-Route STA (SS, RCworst)"
-    keys = [*TIMING, "SIGNOFF_SDC_FILE", "STA_PULSE_WAIVERS"]
+    keys = [*TIMING, "SIGNOFF_SDC_FILE", "STA_PULSE_WAIVERS", "STA_TOOL"]
     rc_corner = "RCworst"
     corner = "SS"
 
@@ -130,7 +140,7 @@ class SS(Tempus):
 class FF(Tempus):
     id = "Tempus.FF"
     name = "Post-Route STA (FF, RCbest)"
-    keys = [*TIMING, "SIGNOFF_SDC_FILE", "STA_PULSE_WAIVERS"]
+    keys = [*TIMING, "SIGNOFF_SDC_FILE", "STA_PULSE_WAIVERS", "STA_TOOL"]
     rc_corner = "RCbest"
     corner = "FF"
 

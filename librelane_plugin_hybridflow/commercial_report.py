@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from .report import measurement, table
 from .signoff_evidence import lvs_details, parasitics, read_text, rule_results, rule_summary
+from .steps.variables import timing_engines
 
 
 CATEGORIES = (
@@ -59,13 +60,14 @@ def tool_versions(stages):
     return versions
 
 
-def timing_table(metrics, corners):
+def timing_table(metrics, config):
     lines = ["## Extracted timing", "",
              "| View | Engine | Setup WNS (ns) | Hold WNS (ns) | Setup TNS (ns) | Hold TNS (ns) | Annotated nets |",
              "| --- | --- | ---: | ---: | ---: | ---: | ---: |"]
-    for corner in corners:
-        tools = [("Tempus", ""), ("PrimeTime", "primetime_")]
-        if corner in ("SS", "FF"):
+    engines = timing_engines(config)
+    for corner in config["STA_CORNERS"]:
+        tools = [(name, "primetime_" if name == "PrimeTime" else "") for name in engines]
+        if "PrimeTime" in engines and corner in ("SS", "FF"):
             tools.append(("PrimeTime SI", "si_"))
         for engine, prefix in tools:
             key = prefix + corner + "_"
@@ -78,7 +80,10 @@ def timing_table(metrics, corners):
                       for field in ("slack", "tns") for mode in ("setup", "hold")]
             row = [corner, engine, *values, nets]
             lines.append("| " + " | ".join(map(measurement, row)) + " |")
-    return lines + [""]
+    lines += ["", f"Primary STA and SDF source — {config['STA_TOOL']}.", ""]
+    if "PrimeTime" not in engines:
+        lines += ["PrimeTime SI crosstalk and noise analysis is disabled in Tempus-only mode.", ""]
+    return lines
 
 
 def power_table(metrics, config):
@@ -150,6 +155,9 @@ def evidence_index(run, stages):
 def write_commercial_report(run: Path, *, completed: bool):
     stages = stage_directories(run)
     config = json.loads((run / "resolved.json").read_text())
+    # Older Commercial runs always compared both tools and used Tempus SDF.
+    if "STA_TOOL" not in config:
+        config.update(STA_TOOL="Tempus", RUN_STA_CORRELATION=True)
     if not stages:
         return
     last = next(reversed(stages.values()))
@@ -188,10 +196,11 @@ def write_commercial_report(run: Path, *, completed: bool):
     lines += ["## Design configuration", "", "[Resolved inputs](resolved.json)", ""]
     settings = ("DESIGN_NAME", "PDK", "STD_CELL_LIBRARY", "CLOCK_PORT", "CLOCK_PERIOD",
                 "FP_SIZING", "FP_CORE_UTIL", "FP_ASPECT_RATIO", "FP_CORE_MARGINS",
-                "DIE_AREA", "CORE_AREA", "RCX_TOOL", "STA_CORNERS", "RUN_CTS", "RUN_VCS",
+                "DIE_AREA", "CORE_AREA", "RCX_TOOL", "STA_TOOL", "STA_CORNERS", "RUN_CTS", "RUN_VCS",
+                "RUN_STA_CORRELATION", "STA_PULSE_WAIVERS",
                 "STA_CORRELATION_LIMIT_PS", "POWER_BUDGET_UW", "POWER_MIN_ACTIVITY_PCT", "RAIL_MIN_VOLTAGE")
     values = {key: config.get(key) for key in settings}
-    for key in ("RUN_CTS", "RUN_VCS"):
+    for key in ("RUN_CTS", "RUN_VCS", "RUN_STA_CORRELATION"):
         if isinstance(values[key], bool):
             values[key] = "Enabled" if values[key] else "Disabled"
     lines += table("Project settings", values)
@@ -199,11 +208,13 @@ def write_commercial_report(run: Path, *, completed: bool):
     versions["LibreLane"] = config.get("meta", {}).get("librelane_version")
     lines += table("Tool versions recorded locally", versions)
     lines += native_tables(stages)
-    lines += timing_table(metrics, config["STA_CORNERS"])
+    lines += timing_table(metrics, config)
     lines += power_table(metrics, config)
     lines += ["## Measurement and decision details", "",
-              "Timing differences use PrimeTime minus Tempus. Distinct critical paths are identified in "
-              "the correlation report. REVIEW requires disposition before release.", ""]
+              "REVIEW requires disposition before release.", ""]
+    if config["RUN_STA_CORRELATION"]:
+        lines += ["Timing differences use PrimeTime minus Tempus. Distinct critical paths are identified in "
+                  "the correlation report.", ""]
     keys = set(metrics) | set(decisions)
     for name, prefixes in (*CATEGORIES, ("Additional measurements", ("",))):
         selected = sorted(key for key in keys if key.startswith(prefixes))
@@ -219,8 +230,11 @@ def write_commercial_report(run: Path, *, completed: bool):
             lines += ["Noise counts use the margins listed by check_noise. Default margins require review. "
                       "WNS changes compare SI with the baseline view and may involve different paths.", ""]
         if name == "Extracted timing and coverage":
-            lines += ["Review reset pulse widths at the pin level in each Tempus review report. "
-                      "A pending measurement counts once per timing view.", ""]
+            lines += ["Inspect review.rpt for pending and waived pulse checks per engine and view.", ""]
+            if "PrimeTime" in timing_engines(config):
+                lines += ["PrimeTime counts distinct unconstrained startpoint and endpoint pairs.", ""]
+            if "Tempus" in timing_engines(config):
+                lines += ["Tempus measurements use the view name as their prefix.", ""]
         if name == "Average power":
             source = "SDF simulation VCD" if config["RUN_VCS"] else "vectorless estimates"
             lines += [f"Activity source — {source}. A missing budget leaves power unbounded.", ""]

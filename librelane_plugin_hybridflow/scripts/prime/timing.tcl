@@ -46,6 +46,18 @@ if {[info exists with_si]} {
     report_noise -all_violators -nosplit > noise.rpt
     report_noise -verbose -slack_lesser_than 1 -nworst_pins 10 -nosplit > sources.rpt
     puts SI_DONE
+} else {
+    report_analysis_coverage -status_details untested -nosplit > untested.rpt
+    foreach rule {max_transition max_capacitance max_fanout} {
+        report_constraint -$rule -all_violators -nosplit > $rule.rpt
+    }
+    source $env(SCRIPTS)/prime/unconstrained.tcl
+    if {$env(STA_TOOL) eq "PrimeTime"} {
+        # Preserve asynchronous arcs and negative checks for VCS back-annotation.
+        set_app_var sdf_always_include_preset_clear_arcs true
+        write_sdf -version 3.0 -context verilog -include {SETUPHOLD RECREM} \
+            -input_port_nets -output_port_nets -significant_digits 6 $top.$env(CORNER).sdf
+    }
 }
 puts PRIMETIME_DONE
 exit

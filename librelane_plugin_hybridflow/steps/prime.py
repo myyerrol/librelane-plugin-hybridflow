@@ -69,6 +69,31 @@ def prime_coverage(directory):
     return metrics
 
 
+def coverage_review(directory, corner, waivers, metrics):
+    report = (directory / "untested.rpt").read_text()
+    pulses = re.findall(r"^\s*(\S+)\((?:low|high)\)\s+.*?\bmin_pulse_width\s+untested\s+(\S+)", report, re.M)
+    rows = (directory / "unconstrained.rpt").read_text().splitlines()
+    if not rows or rows[0] != "Class Startpoint -> Endpoint Delay Edge":
+        raise StepError(f"Missing PrimeTime unconstrained endpoint report for {corner}")
+    # A single path may appear for both edges and min/max delays.
+    lines = sorted({row.rsplit(" ", 2)[0] for row in rows[1:]})
+    groups = {"clock": 0, "reset": 0, "data": 0, "other": 0}
+    for line in lines:
+        group = line.split(" ", 1)[0]
+        groups[group] += 1
+    metrics["unconstrained_paths"] = len(lines)
+    metrics["unconstrained_data_paths"] = groups.pop("data")
+    for group, count in groups.items():
+        metrics["unconstrained_" + group] = count
+    metrics["pulse_width_pending"] = tempus.review_pulses(
+        directory, corner, waivers, pulses, metrics["pulse_width_untested"], lines
+    )
+    for rule in ("max_transition", "max_capacitance", "max_fanout"):
+        report = (directory / f"{rule}.rpt").read_text()
+        required(r"^Report\s*:\s*constraint", report, f"PrimeTime {rule} constraint report")
+        metrics[rule] = report.count("(VIOLATED)")
+
+
 def power_metrics(power, activity):
     required(r"^\s*-unit\s+uW\s*$", power, "PrimePower unit")
     metrics = {}
@@ -138,9 +163,13 @@ def si_metrics(directory, log):
 
 class PrimeTime(Prime):
     signal_integrity = False
+    keys = [*Prime.keys, "STA_TOOL", "STA_PULSE_WAIVERS"]
+    outputs = [DF.sdf]
 
     def run(self, state_in, **kwargs):
-        log, metrics = self.analyze(state_in, "timing.tcl", "PRIMETIME_DONE", ANALYZE_SI=int(self.signal_integrity))
+        log, metrics = self.analyze(state_in, "timing.tcl", "PRIMETIME_DONE",
+                                    ANALYZE_SI=int(self.signal_integrity), CORNER=self.corner)
+        views = {}
         for name in ("setup", "hold", "coverage", "clocks", "constraints", "check", "summary", "parasitics"):
             self.artifact(name + ".rpt")
         metrics.update(prime_coverage(self.directory))
@@ -150,6 +179,11 @@ class PrimeTime(Prime):
                 self.artifact(name + ".rpt")
         else:
             metrics.update(path_metrics(self.directory, "PrimeTime"))
+            coverage_review(self.directory, self.corner, self.config["STA_PULSE_WAIVERS"] or {}, metrics)
+            if self.config["STA_TOOL"] == "PrimeTime":
+                sdf = dict(state_in.get(DF.sdf.id) or {})
+                sdf[self.corner] = self.artifact(f"{self.top}.{self.corner}.sdf")
+                views[DF.sdf] = sdf
         metrics.update(timing_metrics((self.directory / "summary.rpt").read_text(), log))
         if self.signal_integrity:
             for mode in ("setup", "hold"):
@@ -158,7 +192,7 @@ class PrimeTime(Prime):
                     raise StepError(f"Missing PrimeTime {self.corner} {mode} reference for SI")
                 metrics[f"{mode}_wns_change_ps"] = round(1000 * (metrics[f"{mode}_slack_ns"] - float(base)), 6)
         prefix = "si" if self.signal_integrity else "primetime"
-        return {}, {f"{prefix}_{self.corner}_{key}": value for key, value in metrics.items()}
+        return views, {f"{prefix}_{self.corner}_{key}": value for key, value in metrics.items()}
 
 
 class PrimePower(Prime):
@@ -245,6 +279,7 @@ class PowerFF(PrimePower):
 
 @Step.factory.register()
 class SignalSS(TimingSS):
+    outputs = []
     id = "PrimeTime.SI.SS"
     name = "PrimeTime SI Crosstalk (SS, RCworst)"
     signal_integrity = True
@@ -252,6 +287,7 @@ class SignalSS(TimingSS):
 
 @Step.factory.register()
 class SignalFF(TimingFF):
+    outputs = []
     id = "PrimeTime.SI.FF"
     name = "PrimeTime SI Crosstalk (FF, RCbest)"
     signal_integrity = True

@@ -8,6 +8,7 @@ from librelane.flows import Flow
 from librelane.state import DesignFormat
 from librelane.steps import Step
 
+from librelane_plugin_hybridflow.steps.variables import STEP_VARIABLES
 from librelane_plugin_hybridflow.steps.rcx import instances, timing_spef
 
 
@@ -19,18 +20,34 @@ class Extraction(unittest.TestCase):
             FP_SIZING="relative", FP_CORE_UTIL=None, DIE_AREA=None, CORE_AREA=None,
             IO_PIN_ORDER_CFG=None, TESTBENCH=None, TESTBENCH_COUNT=None,
             RUN_VCS=False, RUN_CTS=True, PNR_SDC_FILE=None, SIGNOFF_SDC_FILE=None,
+            FP_DEFAULT_UTIL=45, FP_CORE_MARGINS=[1] * 4, FP_ASPECT_RATIO=1,
+            STA_CORNERS=["SS", "FF", "SS_RCbest", "FF_RCworst", "TT"], TT_DB="typ.db",
+            POWER_BUDGET_UW=None, POWER_MIN_ACTIVITY_PCT=None, STA_CORRELATION_LIMIT_PS=None,
+            **{key: STEP_VARIABLES[key].default for key in ("RCX_TOOL", "STA_TOOL", "RUN_STA_CORRELATION")},
         ))
-        for engine, expected in (("xRC", "Calibre.XRC"),
-                                 ("Innovus", "Innovus.RCX"), (None, "Calibre.XRC")):
-            flow = commercial(config.copy(RCX_TOOL=engine) if engine else config)
-            steps = [step.id for step in flow.Steps]
-            extractors = [step.id for step in flow.Steps if DesignFormat.spef in step.outputs]
-            self.assertEqual(extractors, [expected])
-            self.assertLess(steps.index(expected), steps.index("Tempus.SS"))
-            previous = "Innovus.Routing" if engine == "Innovus" else "Calibre.LVS"
-            self.assertIs(Step.factory.get(expected), flow.Steps[steps.index(previous) + 1])
+        for primary, compare, count in (("PrimeTime", False, 30), ("Tempus", False, 28),
+                                        ("PrimeTime", True, 36), ("Tempus", True, 36)):
+            with self.subTest(primary=primary, compare=compare):
+                flow = commercial(config.copy(STA_TOOL=primary, RUN_STA_CORRELATION=compare))
+                steps = [step.id for step in flow.Steps]
+                extractors = [step.id for step in flow.Steps if DesignFormat.spef in step.outputs]
+                self.assertEqual(extractors, ["Calibre.XRC", "Calibre.XRC.Typical"])
+                self.assertEqual(steps[steps.index("Calibre.LVS") + 1], "Calibre.XRC")
+                self.assertEqual(len(steps), count)
+                self.assertEqual("Tempus.SS" in steps, compare or primary == "Tempus")
+                self.assertEqual("PrimeTime.SS" in steps, compare or primary == "PrimeTime")
+                self.assertEqual("PrimeTime.SI.FF" in steps, "PrimeTime.SS" in steps)
+                self.assertEqual("Checker.TimingCorrelation" in steps, compare)
+        default_steps = [step.id for step in commercial(config).Steps]
+        self.assertIn("PrimeTime.SS", default_steps)
+        self.assertNotIn("Tempus.SS", default_steps)
+        self.assertIsNone(Step.factory.get("Innovus.RCX"))
         with self.assertRaisesRegex(ValueError, "RCX_TOOL"):
-            commercial(config.copy(RCX_TOOL="unknown"))
+            commercial(config.copy(RCX_TOOL="Innovus"))
+        with self.assertRaisesRegex(ValueError, "STA_TOOL"):
+            commercial(config.copy(STA_TOOL="unknown"))
+        with self.assertRaisesRegex(ValueError, "RUN_STA_CORRELATION"):
+            commercial(config.copy(STA_CORRELATION_LIMIT_PS=5))
 
     def test_supply_coupling_and_instance_names(self):
         with TemporaryDirectory() as tmp:

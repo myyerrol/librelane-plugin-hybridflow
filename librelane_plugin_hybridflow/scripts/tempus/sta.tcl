@@ -21,6 +21,8 @@ report_analysis_coverage -verbose untested -sort reason > untested.rpt
 report_timing -unconstrained -max_paths 100000 -path_type summary > unconstrained.rpt
 set endpoints [add_to_collection [all_registers -data_pins] [all_outputs]]
 report_timing -unconstrained -to $endpoints -max_paths 100000 -path_type summary > unconstrained_data.rpt
-write_sdf -recompute_delay_calc -target_application verilog $top.$env(CORNER).sdf
+if {$env(WRITE_SDF)} {
+    write_sdf -recompute_delay_calc -target_application verilog $top.$env(CORNER).sdf
+}
 puts STA_DONE
 exit

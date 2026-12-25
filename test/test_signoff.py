@@ -1,11 +1,13 @@
 """Regression tests for missing signoff evidence and silent simulator failures."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from librelane.steps import StepError
 
 from librelane_plugin_hybridflow.scripts.vcs.check import check_annotation, check_simulation
 from librelane_plugin_hybridflow.steps.checker import signoff_checks
-from librelane_plugin_hybridflow.steps.prime import parasitic_metrics, power_metrics, timing_metrics
+from librelane_plugin_hybridflow.steps.prime import coverage_review, parasitic_metrics, power_metrics, timing_metrics
 
 
 class Signoff(unittest.TestCase):
@@ -16,12 +18,18 @@ class Signoff(unittest.TestCase):
 
     def test_missing_checks_and_gating(self):
         missing = self.failures({})
-        for key in ("dc_check_design", "drc_results", "lvs_correct", "SS_setup_slack_ns",
-                    "FF_max_transition", "cts_max_skew_ns", "vcs.sdf.ff__passed"):
+        for key in ("dc_check_design", "drc_results", "lvs_correct", "primetime_SS_setup_slack_ns",
+                    "primetime_FF_max_transition", "cts_max_skew_ns", "vcs.sdf.ff__passed"):
             self.assertIn(key, missing)
         disabled = self.failures({}, RUN_VCS=False, RUN_CTS=False)
         self.assertFalse(any(key.startswith(("vcs", "cts_")) for key in disabled))
-        self.assertIn("FF_annotated_nets", disabled)
+        self.assertIn("primetime_FF_unannotated", disabled)
+        self.assertFalse(any(key.startswith(("SS_", "FF_", "correlation_")) for key in missing))
+        tempus = self.failures({}, STA_TOOL="Tempus")
+        self.assertIn("FF_annotated_nets", tempus)
+        self.assertFalse(any(key.startswith(("primetime_", "si_", "correlation_")) for key in tempus))
+        dual = self.failures({}, RUN_STA_CORRELATION=True)
+        self.assertTrue({"correlation_SS_issues", "primetime_SS_max_fanout", "SS_max_fanout"} <= dual)
 
     def test_bad_measurements(self):
         failed = {
@@ -33,7 +41,7 @@ class Signoff(unittest.TestCase):
         }
         passed = {"FF_total_nets": 100, "lvs_correct": True, "SS_hold_slack_ns": 0,
                   "placement_setup_slack_ns": -0.1, "vcs.gate__passed": 20}
-        failures = self.failures({**failed, **passed})
+        failures = self.failures({**failed, **passed}, RUN_STA_CORRELATION=True)
         self.assertTrue(failed.keys() <= failures)
         self.assertFalse(passed.keys() & failures)
 
@@ -73,6 +81,33 @@ class Signoff(unittest.TestCase):
         self.assertEqual(power_metrics(power, activity)["file_nets"], 40)
         with self.assertRaises(StepError):
             power_metrics(power.replace("uW", "mW"), activity)
+
+    def test_prime_pulse_waivers_and_unconstrained_paths(self):
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            (directory / "untested.rpt").write_text(
+                "u/RN(low) - - min_pulse_width untested no_clock\n"
+                "u/CK(high) - - min_pulse_width untested no_clock\n"
+                "v/RN(low) - - min_pulse_width untested no_paths\n"
+            )
+            (directory / "unconstrained.rpt").write_text(
+                "Class Startpoint -> Endpoint Delay Edge\n"
+                "clock clk -> u/CK max rise\nclock clk -> u/CK min fall\n"
+                "reset rst -> u/RN max fall\ndata x -> u/D min rise\n"
+            )
+            for rule in ("max_transition", "max_capacitance", "max_fanout"):
+                (directory / f"{rule}.rpt").write_text("Report : constraint\n")
+            metrics = {"pulse_width_untested": 3}
+            waivers = {"SS:u/RN": "Reviewed reset", "SS:u/CK": "Clock", "SS:v/RN": "Other reason"}
+            coverage_review(directory, "SS", waivers, metrics)
+            self.assertEqual(metrics["pulse_width_pending"], 2)
+            self.assertEqual(metrics["unconstrained_paths"], 3)
+            self.assertEqual(metrics["unconstrained_data_paths"], 1)
+            coverage_review(directory, "FF", waivers, metrics)
+            self.assertEqual(metrics["pulse_width_pending"], 3)
+            metrics["pulse_width_untested"] = 4
+            with self.assertRaisesRegex(StepError, "Incomplete pulse-width details"):
+                coverage_review(directory, "SS", waivers, metrics)
 
     def test_scoreboard(self):
         good = "expected 0d, got 0d (ok )\n"
