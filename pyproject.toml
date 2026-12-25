@@ -14,4 +14,4 @@ dependencies = ["librelane==3.0.19"]
 include = ["librelane_plugin_hybridflow*"]
 
 [tool.setuptools.package-data]
-librelane_plugin_hybridflow = ["scripts/*.sdc", "scripts/*/*.tcl", "scripts/*/*.svrf", "scripts/*/*.py"]
+librelane_plugin_hybridflow = ["scripts/*.sdc", "scripts/*.tcl", "scripts/*/*.tcl", "scripts/*/*.svrf", "scripts/*/*.py"]

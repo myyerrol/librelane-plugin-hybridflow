@@ -4,13 +4,14 @@ import re
 from tempfile import TemporaryDirectory
 
 from librelane.common import Path as File
-from librelane.flows import Flow, FlowException, SequentialFlow
+from librelane.flows import Flow, FlowError, FlowException, SequentialFlow
 from librelane.scripts.odbpy.ioplace_parser import parse
 from librelane.state import DesignFormat, State
 
 from ..scripts.calibre.open_gds import final_gds
 from ..steps import calibre, checker, correlation, dc, innovus, prime, rail, rcx, tempus, vcs, verification, voltus
 from ..steps.variables import STEP_VARIABLES
+from ..commercial_report import write_commercial_report
 from .runs import matches, run_directory, select
 
 RCX_TOOL = STEP_VARIABLES["RCX_TOOL"]
@@ -27,7 +28,8 @@ class Commercial(SequentialFlow):
         calibre.Fill, calibre.DRC, calibre.Antenna, calibre.LVS, rcx.XRC,
         rcx.Typical, tempus.SS, tempus.FF, tempus.SlowBest, tempus.FastWorst, tempus.Typical,
         prime.TimingSS, prime.TimingFF, prime.SlowBest, prime.FastWorst, prime.Typical,
-        correlation.TimingCorrelation, vcs.Gate, vcs.SS, vcs.FF, prime.PowerSS, prime.PowerFF,
+        correlation.TimingCorrelation, prime.SignalSS, prime.SignalFF,
+        vcs.Gate, vcs.SS, vcs.FF, prime.PowerSS, prime.PowerFF,
         voltus.StaticPower, rail.StaticRail, checker.Signoff,
     ]
     config_vars = [
@@ -66,6 +68,11 @@ class Commercial(SequentialFlow):
             raise ValueError("TT timing requires TT_DB.")
         self.Steps = [step for step in self.Steps
                       if not issubclass(step, (tempus.Tempus, prime.PrimeTime)) or step.corner in corners]
+        budget = cfg["POWER_BUDGET_UW"]
+        if budget is not None and budget <= 0:
+            raise ValueError("POWER_BUDGET_UW must be positive.")
+        if not 0 <= (cfg["POWER_MIN_ACTIVITY_PCT"] or 0) <= 100:
+            raise ValueError("POWER_MIN_ACTIVITY_PCT must be between 0 and 100.")
         limit = cfg["STA_CORRELATION_LIMIT_PS"]
         if limit is not None and limit < 0:
             raise ValueError("STA_CORRELATION_LIMIT_PS must be nonnegative.")
@@ -111,8 +118,20 @@ class Commercial(SequentialFlow):
     def start(self, with_initial_state=None, tag=None, last_run=False, _force_run_dir=None,
               *, overwrite=False, **kwargs):
         with run_directory(self.config, tag, last_run, _force_run_dir, overwrite) as directory:
-            return super().start(with_initial_state=with_initial_state, tag=directory.name,
-                                 _force_run_dir=_force_run_dir, **kwargs)
+            before = set(directory.glob("[0-9]*-*"))
+            state = None
+            try:
+                state = super().start(with_initial_state=with_initial_state, tag=directory.name,
+                                      _force_run_dir=_force_run_dir, **kwargs)
+            finally:
+                created = set(directory.glob("[0-9]*-*")) - before
+                if created and (directory / "resolved.json").is_file():
+                    write_commercial_report(directory, completed=state is not None)
+            if any(path.name.endswith("-checker-signoff") for path in created):
+                if state.metrics.get("signoff_status") == "FAIL":
+                    count = state.metrics["signoff_failure_count"]
+                    raise FlowError(f"Failed signoff checks: {count}. See {directory / 'report.md'}")
+            return state
 
 
 @Flow.factory.register()

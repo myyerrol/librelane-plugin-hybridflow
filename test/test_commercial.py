@@ -12,6 +12,8 @@ from librelane.steps import Step
 from librelane_plugin_hybridflow.flows.runs import run_directory, select
 from librelane_plugin_hybridflow.steps.base import cadence_path
 from librelane_plugin_hybridflow.steps.correlation import path_metrics
+from librelane_plugin_hybridflow.steps.checker import signoff_checks
+from librelane_plugin_hybridflow.steps.prime import si_metrics
 
 
 class CommercialFlow(unittest.TestCase):
@@ -84,6 +86,40 @@ class CommercialFlow(unittest.TestCase):
             self.assertEqual(metrics["setup_path"], "clk x -> u/D f")
             self.assertAlmostEqual(metrics["setup_capture_ns"], 0.165576)
 
+    def test_noise_region_boundaries(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / "parasitics.rpt").write_text(
+                "| Coupled |\n - Pin to pin nets | 2 | 2 | 0 |\n - Pin to pin nets | 1 | 1 | 0 |\n"
+            )
+            for view in ("early", "late"):
+                (path / f"{view}.rpt").write_text("Report : si_bottleneck\n(XTALK-019)\n")
+            (path / "late.rpt").write_text(
+                "Report : si_bottleneck\n -slack_lesser_than 1e+06\n Bottleneck Cost: delta_delay\n net1 0.013\n"
+            )
+            (path / "check_noise.rpt").write_text("  default margin 3 3\n  none 0 0\n")
+            (path / "noise.rpt").write_text(
+                "-all_violators\n noise_region: above_low\n pin name width height slack\n ----\n\n"
+                " noise_region: below_high\n pin name width height slack\n ----\n u/D (n) 1 2 -1\n\n1\n"
+            )
+            data = si_metrics(path, "Starting crosstalk aware timing iteration 2.\nSI_DONE\n")
+            self.assertEqual(data["noise_above_low_violations"], 0)
+            self.assertEqual(data["noise_below_high_violations"], 1)
+            self.assertEqual(data["coupled_nets"], 3)
+            self.assertEqual(data["late_victim"], "net1")
+            self.assertEqual(data["late_cost_ps"], 13)
+
+    def test_power_budget_and_activity_boundaries(self):
+        config = dict(POWER_BUDGET_UW=150, POWER_MIN_ACTIVITY_PCT=95, RUN_VCS=True,
+                      RUN_CTS=True, TESTBENCH_COUNT=1)
+        metrics = {"primepower_SS_total_uw": 150, "primepower_FF_total_uw": 150.01,
+                   "primepower_SS_file_nets": 95, "primepower_FF_file_nets": 94,
+                   "primepower_SS_activity_nets": 100, "primepower_FF_activity_nets": 100}
+        decisions = {key: passed for key, _, passed in signoff_checks(metrics, config)}
+        for field in ("budget_uw", "activity_pct"):
+            self.assertTrue(decisions[f"primepower_SS_{field}"])
+            self.assertFalse(decisions[f"primepower_FF_{field}"])
+
     def test_discovery(self):
         plugin = discovered_plugins["librelane_plugin_hybridflow"]
         self.assertIs(Flow.factory.get("Commercial"), plugin.Commercial)
@@ -95,7 +131,8 @@ class CommercialFlow(unittest.TestCase):
                 "Calibre.LVS", "Calibre.XRC", "Calibre.XRC.Typical",
                 "Tempus.SS", "Tempus.FF", "Tempus.SS_RCbest", "Tempus.FF_RCworst", "Tempus.TT",
                 "PrimeTime.SS", "PrimeTime.FF", "PrimeTime.SS_RCbest", "PrimeTime.FF_RCworst",
-                "PrimeTime.TT", "Checker.TimingCorrelation", "VCS.Gate", "VCS.SDF.SS", "VCS.SDF.FF",
+                "PrimeTime.TT", "Checker.TimingCorrelation", "PrimeTime.SI.SS", "PrimeTime.SI.FF",
+                "VCS.Gate", "VCS.SDF.SS", "VCS.SDF.FF",
                 "PrimePower.SS", "PrimePower.FF", "Voltus.StaticPower", "Spectre.StaticRail", "Checker.Signoff",
             ],
         )

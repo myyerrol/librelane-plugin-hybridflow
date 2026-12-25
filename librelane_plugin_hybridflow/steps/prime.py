@@ -99,15 +99,66 @@ class Prime(ToolStep):
         return log, metrics
 
 
+def si_metrics(directory, log):
+    required(r"^SI_DONE$", log, "PrimeTime SI completion")
+    iterations = re.findall(r"Starting crosstalk aware timing iteration (\d+)", log)
+    if not iterations:
+        raise StepError("Missing PrimeTime SI timing iterations")
+    metrics = {"iterations": int(iterations[-1])}
+    parasitics = (directory / "parasitics.rpt").read_text()
+    required(r"\|\s*Coupled\s*\|", parasitics, "coupled network annotation")
+    counts = re.findall(r"Pin to pin nets.*?\|\s*(\d+)\s*\|\s*\d+\s*\|\s*$", parasitics, re.M)
+    if len(counts) != 2:
+        raise StepError("Missing SI internal or boundary coupling counts")
+    metrics["coupled_nets"] = sum(map(int, counts))
+    for view in ("early", "late"):
+        ranking = (directory / f"{view}.rpt").read_text()
+        required(r"Report : si_bottleneck", ranking, "SI bottleneck report")
+        body = ranking.partition("Bottleneck Cost:")[2]
+        nets = re.findall(rf"^[ \t]+(\S+)[ \t]+({NUMBER})[ \t]*$", body, re.M)
+        if nets:
+            metrics[f"{view}_victim"] = nets[0][0]
+            metrics[f"{view}_cost_ps"] = round(1000 * float(nets[0][1]), 6)
+        elif "XTALK-019" not in ranking:
+            raise StepError(f"Missing {view} crosstalk results")
+    check = (directory / "check_noise.rpt").read_text()
+    for key, label in (("default", "default margin"), ("missing", "none")):
+        row = required(rf"^\s*{label}\s+(\d+)\s+(\d+)\s*$", check, label)
+        metrics[f"{key}_above_low"] = int(row[1])
+        metrics[f"{key}_below_high"] = int(row[2])
+    noise = (directory / "noise.rpt").read_text()
+    if not noise.strip().endswith("\n1") or "-all_violators" not in noise:
+        raise StepError("Incomplete PrimeTime noise report")
+    for region in ("above_low", "below_high"):
+        body = required(rf"noise_region: {region}\s+pin name .*?slack\s+-+[ \t]*\n([\s\S]*?)(?=^[ \t]*noise_region:|^1\s*$)",
+                        noise, f"{region} noise region")[1]
+        metrics[f"noise_{region}_violations"] = len([line for line in body.splitlines() if line.strip()])
+    return metrics
+
+
 class PrimeTime(Prime):
+    signal_integrity = False
+
     def run(self, state_in, **kwargs):
-        log, metrics = self.analyze(state_in, "timing.tcl", "PRIMETIME_DONE")
-        for name in ("setup", "hold", "coverage", "clocks", "constraints", "check"):
+        log, metrics = self.analyze(state_in, "timing.tcl", "PRIMETIME_DONE", ANALYZE_SI=int(self.signal_integrity))
+        for name in ("setup", "hold", "coverage", "clocks", "constraints", "check", "summary", "parasitics"):
             self.artifact(name + ".rpt")
         metrics.update(prime_coverage(self.directory))
-        metrics.update(path_metrics(self.directory, "PrimeTime"))
+        if self.signal_integrity:
+            metrics.update(si_metrics(self.directory, log))
+            for name in ("early", "late", "early.aggressors", "late.aggressors", "noise", "check_noise", "sources"):
+                self.artifact(name + ".rpt")
+        else:
+            metrics.update(path_metrics(self.directory, "PrimeTime"))
         metrics.update(timing_metrics((self.directory / "summary.rpt").read_text(), log))
-        return {}, {f"primetime_{self.corner}_{key}": value for key, value in metrics.items()}
+        if self.signal_integrity:
+            for mode in ("setup", "hold"):
+                base = state_in.metrics.get(f"primetime_{self.corner}_{mode}_slack_ns")
+                if base is None:
+                    raise StepError(f"Missing PrimeTime {self.corner} {mode} reference for SI")
+                metrics[f"{mode}_wns_change_ps"] = round(1000 * (metrics[f"{mode}_slack_ns"] - float(base)), 6)
+        prefix = "si" if self.signal_integrity else "primetime"
+        return {}, {f"{prefix}_{self.corner}_{key}": value for key, value in metrics.items()}
 
 
 class PrimePower(Prime):
@@ -190,3 +241,17 @@ class PowerFF(PrimePower):
     corner = "FF"
     rc_corner = tempus.FF.rc_corner
     keys = [*PrimePower.keys, "FF_DB"]
+
+
+@Step.factory.register()
+class SignalSS(TimingSS):
+    id = "PrimeTime.SI.SS"
+    name = "PrimeTime SI Crosstalk (SS, RCworst)"
+    signal_integrity = True
+
+
+@Step.factory.register()
+class SignalFF(TimingFF):
+    id = "PrimeTime.SI.FF"
+    name = "PrimeTime SI Crosstalk (FF, RCbest)"
+    signal_integrity = True

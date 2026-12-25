@@ -121,6 +121,32 @@ def signoff_checks(metrics, config, *, classic=False):
                 yield check(f"primepower_{corner}_total_uw", "positive")
                 yield check(f"primepower_{corner}_activity_nets", "positive")
                 yield check(f"primepower_{corner}_file_nets", "positive" if config["RUN_VCS"] else "zero")
+                yield check(f"si_{corner}_pulse_width_untested", "equal",
+                            metrics.get(f"primetime_{corner}_pulse_width_untested"))
+                for field in ("iterations", "coupled_nets"):
+                    yield check(f"si_{corner}_{field}", "positive")
+                yield check(f"si_{corner}_nets", "equal", metrics.get(f"primetime_{corner}_nets"))
+                for field in ("unannotated", "sdc_issues", "constraint_violations", "checks_violated",
+                              "checks_untested", "missing_above_low", "missing_below_high",
+                              "noise_above_low_violations", "noise_below_high_violations"):
+                    yield check(f"si_{corner}_{field}")
+                for region in ("above_low", "below_high"):
+                    yield check(f"si_{corner}_default_{region}", "nonnegative")
+                for mode in ("setup", "hold"):
+                    yield check(f"si_{corner}_{mode}_slack_ns", "nonnegative")
+                    yield check(f"si_{corner}_{mode}_tns_ns")
+                    yield check(f"si_{corner}_{mode}_violations")
+                total = metrics.get(f"primepower_{corner}_total_uw")
+                budget = config.get("POWER_BUDGET_UW")
+                if budget is not None:
+                    yield f"primepower_{corner}_budget_uw", budget, total is not None and total <= budget
+                nets = metrics.get(f"primepower_{corner}_activity_nets")
+                annotated = metrics.get(f"primepower_{corner}_file_nets")
+                floor = config.get("POWER_MIN_ACTIVITY_PCT") or 0
+                pct = None
+                if isinstance(nets, (int, Decimal)) and nets > 0 and isinstance(annotated, (int, Decimal)):
+                    pct = 100 * Decimal(annotated) / Decimal(nets)
+                yield f"primepower_{corner}_activity_pct", pct, pct is not None and floor <= pct <= 100
         yield check(f"{corner}_clocks", "positive")
         yield check(f"{corner}_total_nets", "positive")
         yield check(f"{corner}_annotated_nets", "equal", metrics.get(f"{corner}_total_nets"))
@@ -153,7 +179,8 @@ class Signoff(ToolStep):
     name = "Check Lint, Equivalence, Implementation, Timing, Simulation and Power"
     inputs = []
     outputs = []
-    keys = ["RUN_VCS", "RUN_CTS", "TESTBENCH_COUNT", "RCX_TOOL", "RAIL_MIN_VOLTAGE"]
+    keys = ["RUN_VCS", "RUN_CTS", "TESTBENCH_COUNT", "RCX_TOOL", "RAIL_MIN_VOLTAGE",
+            "POWER_BUDGET_UW", "POWER_MIN_ACTIVITY_PCT"]
 
     def write_report(self, checks, *, overall=False):
         failures = []
@@ -164,7 +191,7 @@ class Signoff(ToolStep):
                     ("_unconstrained_paths", "_pulse_width_untested", "_device_fallbacks")
                 )
                 status = "INFO" if diagnostic or key == "empty_cells" else "PASS"
-                if key.endswith("_pulse_width_pending") and value:
+                if key.endswith(("_pulse_width_pending", "_default_above_low", "_default_below_high")) and value:
                     status = "REVIEW"
                 if not passed:
                     status = "FAIL"
@@ -177,16 +204,16 @@ class Signoff(ToolStep):
     def run(self, state_in, **kwargs):
         failures = self.write_report(signoff_checks(state_in.metrics, self.config))
         pending = any(state_in.metrics.get(f"{corner}_pulse_width_pending") for corner in self.config["STA_CORNERS"])
-        status = "REVIEW" if pending else "PASS"
+        defaults = any(state_in.metrics.get(f"si_{corner}_default_{region}")
+                       for corner in ("SS", "FF") for region in ("above_low", "below_high"))
+        status = "REVIEW" if pending or defaults else "PASS"
         if failures:
             status = "FAIL"
         with (self.directory / "signoff.rpt").open("a") as report:
             report.write(f"Overall {status}\n")
-        if failures:
-            summary = ", ".join(failures[:6])
-            path = self.directory / "signoff.rpt"
-            raise DeferredStepError(f"{len(failures)} failed signoff checks including {summary}. See {path}")
-        return {}, {"signoff_passed": status == "PASS", "signoff_status": status}
+        # Persist the verdict before Commercial raises on a failed decision.
+        return {}, {"signoff_passed": status == "PASS", "signoff_status": status,
+                    "signoff_failure_count": len(failures)}
 
 
 @Step.factory.register()

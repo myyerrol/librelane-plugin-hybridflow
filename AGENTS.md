@@ -16,6 +16,12 @@ Use the exact output directory from this invocation. Read the CLI output or the 
 
 For a comparison, complete both independent layout reviews first, then write the comparative analysis. Each layout review must stand on its own. Use the same review criteria as for a single run. Keep A and B in command-line order.
 
+## Commercial implementation review
+
+After a completed `Commercial` implementation through `Checker.Signoff`, write an English `report_ai.md` beside the deterministic run-level `report.md`. Respect explicit requests to skip analysis. Read the report, final metrics, resolved configuration and the relevant native reports. For partial runs, describe the available evidence if a review is requested. Identify any inherited checkpoint data. Keep the review separate from the generated report.
+
+Start with the recorded status and outstanding decisions. Discuss RTL and routed equivalence, area and timing changes across implementation, Calibre results, extraction and annotation coverage, matched and different critical paths, coupled timing and noise margins, power budgets and activity, and the assumptions and limitations of the DC rail screen. Include actual units, view names, remaining gaps and recommended follow-up. Cite relative links to the evidence, verify the numbers and distinguish test limits from design requirements.
+
 ## Evidence and file handling
 
 - Read the full sibling `report.md`, including collapsed tables. Follow its evidence index into the corresponding commercial run. Check `final/metrics.json`, `signoff.rpt`, the import manifest, the archived Classic metrics and final SDC, and the relevant native Calibre and Tempus reports. For a comparison, also read both original layout reports.

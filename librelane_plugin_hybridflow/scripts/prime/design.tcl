@@ -5,6 +5,11 @@ if {![link_design $top]} {exit 1}
 source signoff.sdc
 set_propagated_clock [all_clocks]
 puts "CONSTRAINED_CLOCKS [sizeof_collection [all_clocks]]"
-read_parasitics -format spef $env(SPEF)
+if {[info exists with_si]} {
+    set_app_var si_enable_analysis true
+    read_parasitics -keep_capacitive_coupling -format spef $env(SPEF)
+} else {
+    read_parasitics -format spef $env(SPEF)
+}
 update_timing
 report_annotated_parasitics -check -list_not_annotated > parasitics.rpt

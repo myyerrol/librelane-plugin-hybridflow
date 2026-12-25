@@ -38,6 +38,8 @@ for variable in [
     Variable("FP_DEFAULT_UTIL", Decimal, "Default core utilization percentage.", pdk=True),
     Variable("FP_CORE_MARGINS", list[Decimal], "Left, bottom, right and top core margins in microns.", pdk=True),
     Variable("RCX_TOOL", str, "Parasitic extraction tool (XRC or Innovus).", default="XRC"),
+    Variable("POWER_BUDGET_UW", Optional[Decimal], "Maximum average power per SS or FF view in microwatts."),
+    Variable("POWER_MIN_ACTIVITY_PCT", Optional[Decimal], "Minimum file-annotated net percentage per power view."),
     Variable("RAIL_MIN_VOLTAGE", Optional[Decimal], "Minimum allowed effective SS supply in volts."),
     Variable("RAIL_EM_MANUAL", Path, "Process DC current density limits.", pdk=True),
     Variable("SS_RC", Path, "Innovus RCworst capacitance table.", pdk=True),

@@ -36,6 +36,7 @@ The full flow runs these steps in order with simulation, clock tree synthesis an
 | `Tempus.*` | Analyze setup, hold and coverage and write one SDF per selected view |
 | `PrimeTime.*` | Independently check setup, hold, constraints, coverage and parasitic annotation |
 | `Checker.TimingCorrelation` | Compare the same timing views across both tools |
+| `PrimeTime.SI.SS`, `PrimeTime.SI.FF` | Retain coupling for crosstalk delay and static noise analysis |
 | `VCS.Gate`, `VCS.SDF.SS`, `VCS.SDF.FF` | Simulate the routed netlist at zero, maximum and minimum delay |
 | `PrimePower.SS`, `PrimePower.FF` | Calculate average internal, switching, leakage and total power at both corners |
 | `Voltus.StaticPower` | Calculate per-instance loads at SS using the extracted timing network and SDF simulation activity when available |
@@ -309,7 +310,16 @@ For relative sizing, Innovus derives dimensions from the design, `FP_CORE_UTIL` 
 
 By default, Calibre xRC extracts parasitics from the filled GDSII and CDL after LVS. Tempus, PrimeTime and PrimePower read the RCworst SPEF for the slow corner (SS) and the RCbest SPEF for the fast corner (FF). The PDK adapter must provide `SS_DB` and `FF_DB` matching the two Liberty views. Tempus writes the SDF files used by VCS.
 
-PrimePower uses the gate-level VCD from each corner's SDF simulation. The flow derives the DUT scope from `TESTBENCH_TOP` and `SDF_INSTANCE`. When VCS is disabled, PrimePower estimates switching activity without simulation vectors. The activity report records how many nets received activity from a file. The checker validates the measurements and their inputs. The flow defines no power budget.
+PrimePower uses the gate-level VCD from each corner's SDF simulation. The flow derives the DUT scope from `TESTBENCH_TOP` and `SDF_INSTANCE`. When VCS is disabled, PrimePower estimates switching activity without simulation vectors. The activity report records how many nets received activity from a file. The checker validates the measurements and their inputs. Set `POWER_BUDGET_UW` to enforce a maximum average power in each view, and `POWER_MIN_ACTIVITY_PCT` to enforce the fraction of nets with file activity. Both thresholds are optional. A positive activity threshold requires simulation data.
+
+### Review Signal Integrity and Power
+
+PrimeTime SI reads each primary SPEF with coupling retained. The step records coupled net counts, timing changes, early and late bottleneck rankings, internal victim and aggressor details, and static noise violations. Default noise margins trigger `REVIEW`. Missing margins and violations fail the checker. The following example applies project limits in microwatts and percent.
+
+```bash
+librelane --manual-pdk --flow Commercial \
+  -c POWER_BUDGET_UW=200 -c POWER_MIN_ACTIVITY_PCT=95 "$PROJECT/config.yaml"
+```
 
 With Calibre xRC, keep the original `RCworst/raw.spef` beside the timing SPEF when resuming. The rail check uses its supply ports as ideal sources, the extracted resistances at 125 °C and constant loads derived from Voltus at 1.08 V. Spectre computes the DC operating point. `voltage.tsv` lists effective supply by instance and `branches.tsv` lists absolute branch currents. Set `RAIL_MIN_VOLTAGE` in volts to enforce an effective supply floor.
 
@@ -333,6 +343,8 @@ python3 -m json.tool "$RUN_DIR/final/metrics.json"
 ```
 
 A clock or asynchronous reset path is listed separately from an unconstrained data endpoint. The Tempus `review.rpt` lists the affected pins. The checker compares untested pulse-width counts with PrimeTime and reports `REVIEW` while any pulse checks remain unresolved. In that state `signoff_passed` is false. For an independently verified asynchronous reset, `STA_PULSE_WAIVERS` maps an exact `corner:instance/pin` to its review reason. A waiver only applies to that reset pin and the missing endpoint clock diagnosis. The original counts stay visible.
+
+The run-level `report.md` summarizes each category, lists every recorded measurement and decision, and links to native evidence and deliverables. A failed signoff returns a nonzero exit code and preserves the decision in `final/metrics.json`. A partial run has an `INCOMPLETE` report. The optional English `report_ai.md` is a separate engineering review written by an agent following [AGENTS.md](AGENTS.md).
 
 The report marks failed checks with `FAIL` and diagnostic measurements with `INFO`. For a timing failure, identify the corner and check type in the report, then open `setup.rpt` or `hold.rpt` in the corresponding Tempus or PrimeTime step directory. Review `verification.rpt` in the Formality directory for compare points and `activity.rpt` and `power.rpt` in each PrimePower directory for power estimates. Use `resolved.json` to confirm the clock period, PDK and standard cell library used for that run.
 
