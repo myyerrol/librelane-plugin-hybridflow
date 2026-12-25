@@ -1,4 +1,5 @@
 """Checkpoints are native Innovus archives so every step can run independently."""
+from decimal import Decimal
 from pathlib import Path
 import sys
 
@@ -44,8 +45,25 @@ class Floorplan(Innovus):
     inputs = [DF.nl]
     keys = [*Innovus.keys, "CELL_LEFS", "PLACE_SITE", "SS_RC",
             "FF_RC", "PNR_SDC_FILE", *PDN_KEYS,
-            "DIE_AREA", "CORE_AREA", "FP_SIZING", "FP_CORE_UTIL", "FP_ASPECT_RATIO",
+            "DIE_AREA", "CORE_AREA", "FP_SIZING", "FP_CORE_UTIL", "FP_ASPECT_RATIO", "FP_CORE_MARGINS",
             *(v.name for v in CustomIOPlacement.config_vars)]
+
+
+    def run(self, state_in, **kwargs):
+        views, metrics = super().run(state_in, **kwargs)
+        for row in Path(self.artifact("geometry.rpt")).read_text().splitlines():
+            name, *coordinates = row.split()
+            x0, y0, x1, y1 = map(Decimal, coordinates)
+            if x1 <= x0 or y1 <= y0:
+                raise StepError(f"Invalid {name} geometry")
+            metrics[f"floorplan_{name}_width_um"] = x1 - x0
+            metrics[f"floorplan_{name}_height_um"] = y1 - y0
+            metrics[f"floorplan_{name}_area_um2"] = (x1 - x0) * (y1 - y0)
+        metrics["floorplan_sizing"] = "absolute" if self.config["DIE_AREA"] else "relative"
+        if "dc_area_um2" in state_in.metrics:
+            area = Decimal(str(state_in.metrics["dc_area_um2"]))
+            metrics["floorplan_util_pct"] = 100 * area / metrics["floorplan_core_area_um2"]
+        return views, metrics
 
 
 @Step.factory.register()

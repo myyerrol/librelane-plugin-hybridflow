@@ -7,6 +7,7 @@ from librelane.state import DesignFormat as DF
 from librelane.steps import Step, StepError
 
 from .base import SCRIPTS, TIMING, ToolStep, cadence_path
+from .correlation import path_metrics
 from .qor import NUMBER, required
 
 
@@ -108,6 +109,8 @@ class Tempus(ToolStep):
             raise StepError(f"Invalid capacitor node in {spef}. See {self.get_log_path()}")
         metrics = timing_metrics(self.directory, output, corner)
         if "STA_PULSE_WAIVERS" in self.keys:
+            paths = path_metrics(self.directory, "Tempus")
+            metrics.update({f"{corner}_{key}": value for key, value in paths.items()})
             coverage_review(self.directory, corner, self.config["STA_PULSE_WAIVERS"] or {}, metrics)
         sdf = dict(state_in.get(DF.sdf.id) or {})
         sdf[corner] = self.artifact(f"{self.top}.{corner}.sdf")
@@ -130,3 +133,27 @@ class FF(Tempus):
     keys = [*TIMING, "SIGNOFF_SDC_FILE", "STA_PULSE_WAIVERS"]
     rc_corner = "RCbest"
     corner = "FF"
+
+
+@Step.factory.register()
+class SlowBest(SS):
+    id = "Tempus.SS_RCbest"
+    name = "Post-Route STA (SS, RCbest)"
+    corner = "SS_RCbest"
+    rc_corner = "RCbest"
+
+
+@Step.factory.register()
+class FastWorst(FF):
+    id = "Tempus.FF_RCworst"
+    name = "Post-Route STA (FF, RCworst)"
+    corner = "FF_RCworst"
+    rc_corner = "RCworst"
+
+
+@Step.factory.register()
+class Typical(SS):
+    id = "Tempus.TT"
+    name = "Post-Route STA (TT, TYP)"
+    corner = "TT"
+    rc_corner = "TYP"

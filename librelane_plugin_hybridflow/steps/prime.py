@@ -5,7 +5,9 @@ import re
 from librelane.state import DesignFormat as DF
 from librelane.steps import Step, StepError
 
+from . import tempus
 from .base import SCRIPTS, TIMING, ToolStep, cadence_path
+from .correlation import path_metrics
 from .qor import NUMBER, required
 
 
@@ -87,10 +89,10 @@ class Prime(ToolStep):
 
     def analyze(self, state, script, marker, **variables):
         self.constraints("SIGNOFF_SDC_FILE")
-        rc = "RCworst" if self.corner == "SS" else "RCbest"
+        library = self.corner.split("_")[0]
         log = self.tool(["pt_shell", "-f", SCRIPTS / "prime" / script],
-                        TIMING_DB=Path(self.config[self.corner + "_DB"]).absolute(),
-                        NETLIST=Path(state[DF.nl]).absolute(), SPEF=self.spef_path(state, rc),
+                        TIMING_DB=Path(self.config[library + "_DB"]).absolute(),
+                        NETLIST=Path(state[DF.nl]).absolute(), SPEF=self.spef_path(state, self.rc_corner),
                         PATH=cadence_path(), marker=marker, **variables)
         metrics = parasitic_metrics((self.directory / "parasitics.rpt").read_text())
         metrics["clocks"] = int(required(r"^CONSTRAINED_CLOCKS (\d+)$", log, "clock count")[1])
@@ -103,6 +105,7 @@ class PrimeTime(Prime):
         for name in ("setup", "hold", "coverage", "clocks", "constraints", "check"):
             self.artifact(name + ".rpt")
         metrics.update(prime_coverage(self.directory))
+        metrics.update(path_metrics(self.directory, "PrimeTime"))
         metrics.update(timing_metrics((self.directory / "summary.rpt").read_text(), log))
         return {}, {f"primetime_{self.corner}_{key}": value for key, value in metrics.items()}
 
@@ -133,6 +136,7 @@ class TimingSS(PrimeTime):
     id = "PrimeTime.SS"
     name = "PrimeTime Post-Route STA (SS, RCworst)"
     corner = "SS"
+    rc_corner = tempus.SS.rc_corner
     keys = [*PrimeTime.keys, "SS_DB"]
 
 
@@ -141,7 +145,33 @@ class TimingFF(PrimeTime):
     id = "PrimeTime.FF"
     name = "PrimeTime Post-Route STA (FF, RCbest)"
     corner = "FF"
+    rc_corner = tempus.FF.rc_corner
     keys = [*PrimeTime.keys, "FF_DB"]
+
+
+@Step.factory.register()
+class SlowBest(TimingSS):
+    id = "PrimeTime.SS_RCbest"
+    name = "PrimeTime Post-Route STA (SS, RCbest)"
+    corner = tempus.SlowBest.corner
+    rc_corner = tempus.SlowBest.rc_corner
+
+
+@Step.factory.register()
+class FastWorst(TimingFF):
+    id = "PrimeTime.FF_RCworst"
+    name = "PrimeTime Post-Route STA (FF, RCworst)"
+    corner = tempus.FastWorst.corner
+    rc_corner = tempus.FastWorst.rc_corner
+
+
+@Step.factory.register()
+class Typical(PrimeTime):
+    id = "PrimeTime.TT"
+    name = "PrimeTime Post-Route STA (TT, TYP)"
+    corner = tempus.Typical.corner
+    rc_corner = tempus.Typical.rc_corner
+    keys = [*PrimeTime.keys, "TT_DB"]
 
 
 @Step.factory.register()
@@ -149,6 +179,7 @@ class PowerSS(PrimePower):
     id = "PrimePower.SS"
     name = "PrimePower Average Power (SS, RCworst)"
     corner = "SS"
+    rc_corner = tempus.SS.rc_corner
     keys = [*PrimePower.keys, "SS_DB"]
 
 
@@ -157,4 +188,5 @@ class PowerFF(PrimePower):
     id = "PrimePower.FF"
     name = "PrimePower Average Power (FF, RCbest)"
     corner = "FF"
+    rc_corner = tempus.FF.rc_corner
     keys = [*PrimePower.keys, "FF_DB"]

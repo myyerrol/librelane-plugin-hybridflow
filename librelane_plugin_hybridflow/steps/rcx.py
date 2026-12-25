@@ -94,6 +94,7 @@ class XRC(ToolStep):
     inputs = [DF.gds, DF.cdl]
     outputs = [DF.spef]
     keys = ["LVS"]
+    corners = CORNERS
 
     def run(self, state_in, **kwargs):
         if state_in.metrics.get("lvs_correct") is False:
@@ -107,12 +108,12 @@ class XRC(ToolStep):
         self.instances = instances(cdl)
         self.cells = sorted(set(self.instances.values()))
         self.deck = extraction_deck(template, self.top, state_in[DF.gds], cdl)
-        for corner, (_, temperature) in CORNERS.items():
+        for corner, (_, temperature) in self.corners.items():
             work = self.directory / corner
             work.mkdir()
             self.prepare(work, corner, temperature)
         views = {}
-        for corner, (suffix, _) in CORNERS.items():
+        for corner, (suffix, _) in self.corners.items():
             work = self.directory / corner
             filename = f"{self.top}.{suffix}.spef"
             self.extract(work)
@@ -148,3 +149,16 @@ class XRC(ToolStep):
         self.tool(["calibre", "-xrc", "-pdb", "-rcc", "-xcell", "xcell", "run.tvf"],
                   cwd=work, log=work / "pdb.log")
         self.tool(["calibre", "-xrc", "-fmt", "-all", "run.tvf"], cwd=work, log=work / "fmt.log")
+
+
+@Step.factory.register()
+class Typical(XRC):
+    id = "Calibre.XRC.Typical"
+    name = "Calibre xRC Typical Parasitic Extraction at 25 C"
+    inputs = [*XRC.inputs, DF.spef]
+    corners = {"TYP": ("typ", 25)}
+
+    def run(self, state_in, **kwargs):
+        views, metrics = super().run(state_in, **kwargs)
+        views[DF.spef] = {**state_in[DF.spef], **views[DF.spef]}
+        return views, metrics

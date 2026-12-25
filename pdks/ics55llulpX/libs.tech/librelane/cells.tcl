@@ -10,6 +10,11 @@ set ::env(CELL_VERILOG_MODELS) [list [file join $cell verilog ${base}_basic.v]]
 set ::env(CELL_CDLS) [list [file join $cell cdl ${base}_basic.cdl]]
 set slow [file join $cell lib ${base}_ss_v1p08_125c_basic_nldm]
 set fast [file join $cell lib ${base}_ff_v1p32_-40c_basic_nldm]
+set typical [file join $cell lib ${base}_tt_v1p2_25c_basic_nldm]
+set ::env(TT_DB) $typical.db
+dict set ::env(LIB) TT [list $typical.lib]
+dict set ::env(LIB) SS_RCbest [list $slow.lib]
+dict set ::env(LIB) FF_RCworst [list $fast.lib]
 set ::env(SS_DB) $slow.db
 set ::env(FF_DB) $fast.db
 dict set ::env(LIB) SS [list $slow.lib]

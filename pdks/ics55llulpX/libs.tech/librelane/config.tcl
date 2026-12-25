@@ -12,7 +12,10 @@ set ::env(VDD_PIN) VDD
 set ::env(GND_PIN) VSS
 set ::env(PRIMARY_GDSII_STREAMOUT_TOOL) innovus
 set ::env(DEFAULT_CORNER) SS
-set ::env(STA_CORNERS) "SS FF"
+set ::env(STA_CORNERS) "SS FF SS_RCbest FF_RCworst TT"
+# Reserve room for the core ring and the process dummy patterns.
+set ::env(FP_CORE_MARGINS) "9.6 9.6 9.6 9.6"
+set ::env(FP_DEFAULT_UTIL) 45
 set ::env(RT_MIN_LAYER) MET2
 set ::env(RT_MAX_LAYER) MET5
 set ::env(IO_PIN_V_LAYER) MET2

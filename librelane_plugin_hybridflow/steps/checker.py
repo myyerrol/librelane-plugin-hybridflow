@@ -95,8 +95,10 @@ def signoff_checks(metrics, config, *, classic=False):
             if stage != "dc":
                 yield check(f"{stage}_{mode}_paths", "positive")
 
-    for corner in ("SS", "FF"):
+    corners = ("SS", "FF") if classic else config.get("STA_CORNERS", ("SS", "FF"))
+    for corner in corners:
         if not classic:
+            yield check(f"correlation_{corner}_issues")
             for field in ("sdc_issues", "constraint_violations", "checks_violated", "checks_untested"):
                 yield check(f"primetime_{corner}_{field}")
             yield check(f"primetime_{corner}_checks_total", "positive")
@@ -104,7 +106,8 @@ def signoff_checks(metrics, config, *, classic=False):
                         metrics.get(f"{corner}_pulse_width_untested"))
             yield check(f"{corner}_pulse_width_pending", "nonnegative")
             yield check(f"{corner}_unconstrained_other")
-            for tool in ("primetime", "primepower"):
+            tools = ("primetime", "primepower") if corner in ("SS", "FF") else ("primetime",)
+            for tool in tools:
                 yield check(f"{tool}_{corner}_clocks", "positive")
                 yield check(f"{tool}_{corner}_nets", "positive")
                 yield check(f"{tool}_{corner}_unannotated")
@@ -112,11 +115,12 @@ def signoff_checks(metrics, config, *, classic=False):
                 yield check(f"primetime_{corner}_{mode}_slack_ns", "nonnegative")
                 yield check(f"primetime_{corner}_{mode}_tns_ns")
                 yield check(f"primetime_{corner}_{mode}_violations")
-            for field in ("internal", "switching", "leakage"):
-                yield check(f"primepower_{corner}_{field}_uw", "nonnegative")
-            yield check(f"primepower_{corner}_total_uw", "positive")
-            yield check(f"primepower_{corner}_activity_nets", "positive")
-            yield check(f"primepower_{corner}_file_nets", "positive" if config["RUN_VCS"] else "zero")
+            if corner in ("SS", "FF"):
+                for field in ("internal", "switching", "leakage"):
+                    yield check(f"primepower_{corner}_{field}_uw", "nonnegative")
+                yield check(f"primepower_{corner}_total_uw", "positive")
+                yield check(f"primepower_{corner}_activity_nets", "positive")
+                yield check(f"primepower_{corner}_file_nets", "positive" if config["RUN_VCS"] else "zero")
         yield check(f"{corner}_clocks", "positive")
         yield check(f"{corner}_total_nets", "positive")
         yield check(f"{corner}_annotated_nets", "equal", metrics.get(f"{corner}_total_nets"))
@@ -172,7 +176,7 @@ class Signoff(ToolStep):
 
     def run(self, state_in, **kwargs):
         failures = self.write_report(signoff_checks(state_in.metrics, self.config))
-        pending = any(state_in.metrics.get(f"{corner}_pulse_width_pending") for corner in ("SS", "FF"))
+        pending = any(state_in.metrics.get(f"{corner}_pulse_width_pending") for corner in self.config["STA_CORNERS"])
         status = "REVIEW" if pending else "PASS"
         if failures:
             status = "FAIL"

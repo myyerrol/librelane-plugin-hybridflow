@@ -11,19 +11,22 @@ source derate.tcl
 connect_power
 setDesignMode -process 55 -topRoutingLayer 5 -bottomRoutingLayer 2
 # Reserve the perimeter for rings and the process dummy ACT/POLY patterns.
+set margins $env(FP_CORE_MARGINS)
 if {[info exists env(DIE_AREA)]} {
     lassign $env(DIE_AREA) x0 y0 w h
-    set margins {9.6 9.6 9.6 9.6}
     if {[info exists env(CORE_AREA)]} {
         lassign $env(CORE_AREA) left bottom x1 y1
         set margins [list $left $bottom [expr {$w - $x1}] [expr {$h - $y1}]]
     }
     floorPlan -site $env(PLACE_SITE) -d $w $h {*}$margins
-} elseif {[info exists env(FP_CORE_UTIL)]} {
-    floorPlan -site $env(PLACE_SITE) -r $env(FP_ASPECT_RATIO) [expr {$env(FP_CORE_UTIL) / 100.0}] 9.6 9.6 9.6 9.6
 } else {
-    floorPlan -site $env(PLACE_SITE) -s 48 46.8 9.6 9.6 9.6 9.6
+    set utilization [expr {$env(FP_CORE_UTIL) / 100.0}]
+    floorPlan -site $env(PLACE_SITE) -r $env(FP_ASPECT_RATIO) $utilization {*}$margins
 }
+set geometry [open geometry.rpt w]
+puts $geometry "die [join [dbGet top.fPlan.box]]"
+puts $geometry "core [join [dbGet top.fPlan.coreBox]]"
+close $geometry
 
 if {[info exists env(IO_PIN_ORDER_CFG)]} {
     defOut -floorplan tracks.def

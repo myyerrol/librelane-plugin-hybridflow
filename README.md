@@ -32,8 +32,10 @@ The full flow runs these steps in order with simulation, clock tree synthesis an
 | `Formality.PostRoute` | Compare the mapped DC netlist with the routed Innovus netlist |
 | `Calibre.Fill`, `Calibre.DRC`, `Calibre.Antenna`, `Calibre.LVS` | Add dummy fill and check design rules, antenna effects, connectivity and electrical rules |
 | `Calibre.XRC` | Extract parasitics from the filled layout |
-| `Tempus.SS`, `Tempus.FF` | Analyze timing and write SDF at both corners |
-| `PrimeTime.SS`, `PrimeTime.FF` | Independently check setup, hold and parasitic annotation on the routed netlist |
+| `Calibre.XRC.Typical` | Extract the nominal 25 °C SPEF when TT is selected |
+| `Tempus.*` | Analyze setup, hold and coverage and write one SDF per selected view |
+| `PrimeTime.*` | Independently check setup, hold, constraints, coverage and parasitic annotation |
+| `Checker.TimingCorrelation` | Compare the same timing views across both tools |
 | `VCS.Gate`, `VCS.SDF.SS`, `VCS.SDF.FF` | Simulate the routed netlist at zero, maximum and minimum delay |
 | `PrimePower.SS`, `PrimePower.FF` | Calculate average internal, switching, leakage and total power at both corners |
 | `Voltus.StaticPower` | Calculate per-instance loads at SS using the extracted timing network and SDF simulation activity when available |
@@ -286,6 +288,22 @@ Resume with the same tag, PDK, standard cell library and extraction settings. Li
 librelane --manual-pdk --flow Commercial --run-tag review \
   --from Formality "$PROJECT/config.yaml"
 ```
+
+### Size the Core and Select Timing Views
+
+For relative sizing, Innovus derives dimensions from the design, `FP_CORE_UTIL` (percent) and `FP_ASPECT_RATIO` (height divided by width). The adapter supplies `FP_DEFAULT_UTIL` when the project omits utilization. `FP_CORE_MARGINS` sets left, bottom, right and top clearance in microns. For fixed bounds, specify `DIE_AREA` and optionally `CORE_AREA`. The floorplan step records the snapped boxes in `geometry.rpt` and the achieved area and utilization in the metrics.
+
+`STA_CORNERS` selects post-route timing views. SS and FF drive implementation and gate simulations. The default adapter also provides two cross-corner stress checks and a nominal view. The stress checks reuse the opposite extracted RC network with its original extraction temperature.
+
+| View | Cell library | SPEF and extraction temperature |
+| --- | --- | --- |
+| `SS` | SS | RCworst, 125 °C |
+| `FF` | FF | RCbest, −40 °C |
+| `SS_RCbest` | SS | RCbest, −40 °C |
+| `FF_RCworst` | FF | RCworst, 125 °C |
+| `TT` | TT | TYP, 25 °C, Calibre xRC only |
+
+`correlation.tsv` records PrimeTime minus Tempus in picoseconds, critical path identity, failing endpoints, clock counts and annotation coverage. An optional `STA_CORRELATION_LIMIT_PS` applies to slack when the reported path group, startpoint, endpoint and endpoint transition agree. Differences between distinct worst paths are listed separately.
 
 ### Select a Parasitic Extractor
 

@@ -11,6 +11,7 @@ from librelane.flows import Flow, FlowException
 from librelane.steps import Step
 from librelane_plugin_hybridflow.flows.runs import run_directory, select
 from librelane_plugin_hybridflow.steps.base import cadence_path
+from librelane_plugin_hybridflow.steps.correlation import path_metrics
 
 
 class CommercialFlow(unittest.TestCase):
@@ -69,6 +70,20 @@ class CommercialFlow(unittest.TestCase):
             )
             self.assertEqual(os.environ["PATH"], path)
 
+    def test_capture_latency_excludes_clock_period(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for mode in ("setup", "hold"):
+                (path / f"{mode}.rpt").write_text(
+                    "  Startpoint: x (input port)\n  Endpoint: u (flip-flop)\n  Path Group: clk\n"
+                    "  x (in) 0.04 2.04 r\n  u/D (DFF) 0.003 & 2.043 f\n"
+                    "  data arrival time 2.043\n  clock clk (rise edge) 10.000 10.000\n"
+                    "  clock network delay (propagated) 0.165576 10.165576\n"
+                )
+            metrics = path_metrics(path, "PrimeTime")
+            self.assertEqual(metrics["setup_path"], "clk x -> u/D f")
+            self.assertAlmostEqual(metrics["setup_capture_ns"], 0.165576)
+
     def test_discovery(self):
         plugin = discovered_plugins["librelane_plugin_hybridflow"]
         self.assertIs(Flow.factory.get("Commercial"), plugin.Commercial)
@@ -77,8 +92,10 @@ class CommercialFlow(unittest.TestCase):
             [
                 "SpyGlass", "VCS", "DC", "Formality", "Innovus.Floorplan", "Innovus.Placement", "Innovus.CTS",
                 "Innovus.Routing", "Formality.PostRoute", "Calibre.Fill", "Calibre.DRC", "Calibre.Antenna",
-                "Calibre.LVS", "Calibre.XRC", "Tempus.SS", "Tempus.FF",
-                "PrimeTime.SS", "PrimeTime.FF", "VCS.Gate", "VCS.SDF.SS", "VCS.SDF.FF",
+                "Calibre.LVS", "Calibre.XRC", "Calibre.XRC.Typical",
+                "Tempus.SS", "Tempus.FF", "Tempus.SS_RCbest", "Tempus.FF_RCworst", "Tempus.TT",
+                "PrimeTime.SS", "PrimeTime.FF", "PrimeTime.SS_RCbest", "PrimeTime.FF_RCworst",
+                "PrimeTime.TT", "Checker.TimingCorrelation", "VCS.Gate", "VCS.SDF.SS", "VCS.SDF.FF",
                 "PrimePower.SS", "PrimePower.FF", "Voltus.StaticPower", "Spectre.StaticRail", "Checker.Signoff",
             ],
         )
