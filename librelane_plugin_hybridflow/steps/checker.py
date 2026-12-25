@@ -41,8 +41,26 @@ def signoff_checks(metrics, config, *, classic=False):
         yield check("spyglass_fatals")
         yield check("spyglass_errors")
         yield check("spyglass_warnings", "nonnegative")
+        if config.get("RCX_TOOL", "XRC").lower() == "xrc":
+            yield check("voltus_instances", "count", metrics.get("rail_instances"))
+            for field in ("voltus_total_uw", "rail_current_ua", "rail_branches", "rail_peak_branch_ua",
+                          "rail_metal_limit_ua", "rail_via_limit_ua", "rail_min_voltage_v"):
+                yield check(field, "positive")
+            for rail in ("VDD", "VSS"):
+                for field in ("max", "mean"):
+                    yield check(f"rail_{rail}_{field}_mv", "nonnegative")
+            for kind in ("metal", "via"):
+                yield check(f"rail_{kind}_candidates")
+            minimum = config.get("RAIL_MIN_VOLTAGE")
+            if minimum is not None:
+                voltage = metrics.get("rail_min_voltage_v")
+                yield "rail_min_voltage_target_v", minimum, voltage is not None and voltage >= minimum
         yield check("formality_equivalent", "true")
         yield check("formality_passing_points", "positive")
+        yield check("formality_unmatched_points")
+        yield check("postroute_equivalent", "true")
+        yield check("postroute_passing_points", "positive")
+        yield check("postroute_unmatched_points")
         yield check("dc_check_design", "equal", 1)
         yield check("dc_unmapped_cells")
         yield check("dc_clocks", "positive")
@@ -79,6 +97,13 @@ def signoff_checks(metrics, config, *, classic=False):
 
     for corner in ("SS", "FF"):
         if not classic:
+            for field in ("sdc_issues", "constraint_violations", "checks_violated", "checks_untested"):
+                yield check(f"primetime_{corner}_{field}")
+            yield check(f"primetime_{corner}_checks_total", "positive")
+            yield check(f"primetime_{corner}_pulse_width_untested", "equal",
+                        metrics.get(f"{corner}_pulse_width_untested"))
+            yield check(f"{corner}_pulse_width_pending", "nonnegative")
+            yield check(f"{corner}_unconstrained_other")
             for tool in ("primetime", "primepower"):
                 yield check(f"{tool}_{corner}_clocks", "positive")
                 yield check(f"{tool}_{corner}_nets", "positive")
@@ -124,7 +149,7 @@ class Signoff(ToolStep):
     name = "Check Lint, Equivalence, Implementation, Timing, Simulation and Power"
     inputs = []
     outputs = []
-    keys = ["RUN_VCS", "RUN_CTS", "TESTBENCH_COUNT"]
+    keys = ["RUN_VCS", "RUN_CTS", "TESTBENCH_COUNT", "RCX_TOOL", "RAIL_MIN_VOLTAGE"]
 
     def write_report(self, checks, *, overall=False):
         failures = []
@@ -135,6 +160,8 @@ class Signoff(ToolStep):
                     ("_unconstrained_paths", "_pulse_width_untested", "_device_fallbacks")
                 )
                 status = "INFO" if diagnostic or key == "empty_cells" else "PASS"
+                if key.endswith("_pulse_width_pending") and value:
+                    status = "REVIEW"
                 if not passed:
                     status = "FAIL"
                     failures.append(key)
@@ -145,11 +172,17 @@ class Signoff(ToolStep):
 
     def run(self, state_in, **kwargs):
         failures = self.write_report(signoff_checks(state_in.metrics, self.config))
+        pending = any(state_in.metrics.get(f"{corner}_pulse_width_pending") for corner in ("SS", "FF"))
+        status = "REVIEW" if pending else "PASS"
+        if failures:
+            status = "FAIL"
+        with (self.directory / "signoff.rpt").open("a") as report:
+            report.write(f"Overall {status}\n")
         if failures:
             summary = ", ".join(failures[:6])
             path = self.directory / "signoff.rpt"
             raise DeferredStepError(f"{len(failures)} failed signoff checks including {summary}. See {path}")
-        return {}, {"signoff_passed": True}
+        return {}, {"signoff_passed": status == "PASS", "signoff_status": status}
 
 
 @Step.factory.register()

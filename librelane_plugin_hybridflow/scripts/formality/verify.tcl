@@ -1,24 +1,29 @@
 set top $env(DESIGN_NAME)
-set synopsys_auto_setup true
-set_svf $env(SVF)
 read_db $env(SS_DB)
-set options {}
-if {[info exists env(VERILOG_INCLUDE_DIRS)]} {
-    set search_path [concat $env(VERILOG_INCLUDE_DIRS) $search_path]
-}
-if {[info exists env(VERILOG_DEFINES)]} {
-    lappend options -define $env(VERILOG_DEFINES)
-}
-read_sverilog -r {*}$options $env(VERILOG_FILES)
-set parameters {}
-if {[info exists env(SYNTH_PARAMETERS)]} {
-    set overrides {}
-    foreach parameter $env(SYNTH_PARAMETERS) {
-        lappend overrides [regsub {=} $parameter {=>}]
+if {$env(POST_ROUTE)} {
+    read_verilog -r $env(MAPPED_REFERENCE)
+    set_top r:/WORK/$top
+} else {
+    set synopsys_auto_setup true
+    set_svf $env(SVF)
+    set options {}
+    if {[info exists env(VERILOG_INCLUDE_DIRS)]} {
+        set search_path [concat $env(VERILOG_INCLUDE_DIRS) $search_path]
     }
-    lappend parameters -parameter [join $overrides ,]
+    if {[info exists env(VERILOG_DEFINES)]} {
+        lappend options -define $env(VERILOG_DEFINES)
+    }
+    read_sverilog -r {*}$options $env(VERILOG_FILES)
+    set parameters {}
+    if {[info exists env(SYNTH_PARAMETERS)]} {
+        set overrides {}
+        foreach parameter $env(SYNTH_PARAMETERS) {
+            lappend overrides [regsub {=} $parameter {=>}]
+        }
+        lappend parameters -parameter [join $overrides ,]
+    }
+    set_top r:/WORK/$top {*}$parameters
 }
-set_top r:/WORK/$top {*}$parameters
 read_verilog -i $env(NETLIST)
 set_top i:/WORK/$top
 match

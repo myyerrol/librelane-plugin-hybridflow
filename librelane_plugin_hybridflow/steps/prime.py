@@ -40,6 +40,33 @@ def timing_metrics(summary, log):
     return metrics
 
 
+def prime_coverage(directory):
+    report = (directory / "coverage.rpt").read_text()
+    rows = re.findall(r"^\s*(\w+|All Checks)\s+(\d+)\s+(\d+) \([^)]+\)\s+"
+                      r"(\d+) \([^)]+\)\s+(\d+) \([^)]+\)", report, re.M)
+    counts = {row[0]: tuple(map(int, row[1:])) for row in rows}
+    if not all(counts.get(name, (0,))[0] for name in ("setup", "hold", "All Checks")):
+        raise StepError("Missing PrimeTime coverage")
+    total = counts.pop("All Checks")
+    if tuple(map(sum, zip(*counts.values()))) != total:
+        raise StepError("Inconsistent PrimeTime coverage totals")
+    metrics = {}
+    for name, values in counts.items():
+        if values[0] != sum(values[1:]):
+            raise StepError(f"Inconsistent PrimeTime {name} coverage")
+        for label, value in zip(("total", "met", "violated", "untested"), values):
+            metrics[f"coverage_{name}_{label}"] = value
+    metrics["checks_total"], metrics["checks_met"], metrics["checks_violated"], untested = total
+    metrics["pulse_width_untested"] = counts.get("min_pulse_width", (0,))[-1]
+    metrics["checks_untested"] = untested - metrics["pulse_width_untested"]
+    check = (directory / "check.rpt").read_text()
+    metrics["sdc_issues"] = int("check_timing succeeded." not in check or "Warning:" in check)
+    constraints = (directory / "constraints.rpt").read_text()
+    required(r"^Report\s*:\s*constraint", constraints, "PrimeTime constraint report")
+    metrics["constraint_violations"] = constraints.count("(VIOLATED)")
+    return metrics
+
+
 def power_metrics(power, activity):
     required(r"^\s*-unit\s+uW\s*$", power, "PrimePower unit")
     metrics = {}
@@ -75,6 +102,7 @@ class PrimeTime(Prime):
         log, metrics = self.analyze(state_in, "timing.tcl", "PRIMETIME_DONE")
         for name in ("setup", "hold", "coverage", "clocks", "constraints", "check"):
             self.artifact(name + ".rpt")
+        metrics.update(prime_coverage(self.directory))
         metrics.update(timing_metrics((self.directory / "summary.rpt").read_text(), log))
         return {}, {f"primetime_{self.corner}_{key}": value for key, value in metrics.items()}
 

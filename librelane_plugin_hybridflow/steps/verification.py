@@ -1,4 +1,4 @@
-"""RTL lint and RTL-to-synthesis equivalence."""
+"""RTL lint and logical equivalence through routing."""
 from pathlib import Path
 
 from librelane.common import TclUtils
@@ -50,11 +50,33 @@ class Formality(ToolStep):
     outputs = []
     keys = [*RTL_KEYS, "SS_DB"]
 
+    prefix = "formality"
+    netlist = DF.synth
+
+    def reference(self, state):
+        return {"SVF": Path(state[DF.svf]).absolute(), "POST_ROUTE": 0}
+
     def run(self, state_in, **kwargs):
         self.tool(["fm_shell", "-f", SCRIPTS / "formality/verify.tcl"],
-                  NETLIST=Path(state_in[DF.synth]).absolute(), SVF=Path(state_in[DF.svf]).absolute(),
+                  NETLIST=Path(state_in[self.netlist]).absolute(), **self.reference(state_in),
                   PATH=cadence_path(), marker="FORMALITY_DONE")
         report = Path(self.artifact("verification.rpt")).read_text()
         required(r"^Verification SUCCEEDED\s*$", report, "Formality verification result")
         points = required(r"^\s*(\d+) Passing compare points", report, "Formality passing points")
-        return {}, {"formality_equivalent": True, "formality_passing_points": int(points[1])}
+        unmatched = Path(self.artifact("unmatched.rpt")).read_text()
+        required(r"^No unmatched points\.", unmatched, "complete compare point matching")
+        return {}, {self.prefix + "_equivalent": True, self.prefix + "_passing_points": int(points[1]),
+                    self.prefix + "_unmatched_points": 0}
+
+
+@Step.factory.register()
+class PostRoute(Formality):
+    id = "Formality.PostRoute"
+    name = "Synthesized to Routed Netlist Equivalence"
+    inputs = [DF.nl, DF.synth]
+    keys = ["SS_DB"]
+    prefix = "postroute"
+    netlist = DF.nl
+
+    def reference(self, state):
+        return {"MAPPED_REFERENCE": Path(state[DF.synth]).absolute(), "POST_ROUTE": 1}

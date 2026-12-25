@@ -4,17 +4,16 @@ import re
 from tempfile import TemporaryDirectory
 
 from librelane.common import Path as File
-from librelane.config import Variable
 from librelane.flows import Flow, FlowException, SequentialFlow
 from librelane.scripts.odbpy.ioplace_parser import parse
 from librelane.state import DesignFormat, State
 
 from ..scripts.calibre.open_gds import final_gds
-from ..steps import calibre, checker, dc, innovus, prime, rcx, tempus, vcs, verification
+from ..steps import calibre, checker, dc, innovus, prime, rail, rcx, tempus, vcs, verification, voltus
 from ..steps.variables import STEP_VARIABLES
 from .runs import matches, run_directory, select
 
-RCX_TOOL = Variable("RCX_TOOL", str, "Parasitic extraction tool (XRC or Innovus).", default="XRC")
+RCX_TOOL = STEP_VARIABLES["RCX_TOOL"]
 
 
 @Flow.factory.register()
@@ -24,10 +23,10 @@ class Commercial(SequentialFlow):
     name = "Commercial"
     Steps = [
         verification.SpyGlass, vcs.VCS, dc.DC, verification.Formality,
-        innovus.Floorplan, innovus.Placement, innovus.CTS, innovus.Routing,
+        innovus.Floorplan, innovus.Placement, innovus.CTS, innovus.Routing, verification.PostRoute,
         calibre.Fill, calibre.DRC, calibre.Antenna, calibre.LVS, rcx.XRC,
         tempus.SS, tempus.FF, prime.TimingSS, prime.TimingFF,
-        vcs.Gate, vcs.SS, vcs.FF, prime.PowerSS, prime.PowerFF, checker.Signoff,
+        vcs.Gate, vcs.SS, vcs.FF, prime.PowerSS, prime.PowerFF, voltus.StaticPower, rail.StaticRail, checker.Signoff,
     ]
     config_vars = [
         RCX_TOOL,
@@ -44,6 +43,8 @@ class Commercial(SequentialFlow):
         if engine == "innovus":
             # Innovus extracts from the routed checkpoint before dummy fill.
             self.Steps.remove(rcx.XRC)
+            self.Steps.remove(voltus.StaticPower)
+            self.Steps.remove(rail.StaticRail)
             self.Steps.insert(self.Steps.index(innovus.Routing) + 1, innovus.RCX)
         elif engine != "xrc":
             raise ValueError("RCX_TOOL must be XRC or Innovus.")

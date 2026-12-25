@@ -76,10 +76,10 @@ class CommercialFlow(unittest.TestCase):
             [step.id for step in plugin.Commercial.Steps],
             [
                 "SpyGlass", "VCS", "DC", "Formality", "Innovus.Floorplan", "Innovus.Placement", "Innovus.CTS",
-                "Innovus.Routing", "Calibre.Fill", "Calibre.DRC", "Calibre.Antenna",
+                "Innovus.Routing", "Formality.PostRoute", "Calibre.Fill", "Calibre.DRC", "Calibre.Antenna",
                 "Calibre.LVS", "Calibre.XRC", "Tempus.SS", "Tempus.FF",
                 "PrimeTime.SS", "PrimeTime.FF", "VCS.Gate", "VCS.SDF.SS", "VCS.SDF.FF",
-                "PrimePower.SS", "PrimePower.FF", "Checker.Signoff",
+                "PrimePower.SS", "PrimePower.FF", "Voltus.StaticPower", "Spectre.StaticRail", "Checker.Signoff",
             ],
         )
 

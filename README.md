@@ -17,7 +17,7 @@ HybridFlow adds four flows to LibreLane. [Commercial](librelane_plugin_hybridflo
 The flows use LibreLane's configuration and flow APIs. For an open-source implementation, LibreLane's built-in `Classic` flow uses Yosys, OpenROAD, KLayout and Magic.
 
 <details>
-<summary>More about the 23 flow steps and signoff checks</summary>
+<summary>More about the Commercial steps and signoff checks</summary>
 
 The full flow runs these steps in order with simulation, clock tree synthesis and Calibre xRC enabled.
 
@@ -29,12 +29,15 @@ The full flow runs these steps in order with simulation, clock tree synthesis an
 | `Formality` | Verify the synthesized netlist against the RTL using DC's SVF guidance |
 | `Innovus.Floorplan`, `Innovus.Placement` | Plan the die, place pins, build the power grid and place cells |
 | `Innovus.CTS`, `Innovus.Routing` | Build the clock tree, repair timing, route and export GDSII |
+| `Formality.PostRoute` | Compare the mapped DC netlist with the routed Innovus netlist |
 | `Calibre.Fill`, `Calibre.DRC`, `Calibre.Antenna`, `Calibre.LVS` | Add dummy fill and check design rules, antenna effects, connectivity and electrical rules |
 | `Calibre.XRC` | Extract parasitics from the filled layout |
 | `Tempus.SS`, `Tempus.FF` | Analyze timing and write SDF at both corners |
 | `PrimeTime.SS`, `PrimeTime.FF` | Independently check setup, hold and parasitic annotation on the routed netlist |
 | `VCS.Gate`, `VCS.SDF.SS`, `VCS.SDF.FF` | Simulate the routed netlist at zero, maximum and minimum delay |
 | `PrimePower.SS`, `PrimePower.FF` | Calculate average internal, switching, leakage and total power at both corners |
+| `Voltus.StaticPower` | Calculate per-instance loads at SS using the extracted timing network and SDF simulation activity when available |
+| `Spectre.StaticRail` | Solve the xRC VDD and VSS networks and screen branch currents against conservative process limits |
 | `Checker.Signoff` | Check lint, equivalence, implementation, timing, simulation and power results |
 
 The [signoff checker](librelane_plugin_hybridflow/steps/checker.py) flags missing measurements and failed checks in `signoff.rpt`. To investigate a failure, open the corresponding numbered step directory and inspect its logs, reports and `state_out.json`.
@@ -290,6 +293,10 @@ By default, Calibre xRC extracts parasitics from the filled GDSII and CDL after 
 
 PrimePower uses the gate-level VCD from each corner's SDF simulation. The flow derives the DUT scope from `TESTBENCH_TOP` and `SDF_INSTANCE`. When VCS is disabled, PrimePower estimates switching activity without simulation vectors. The activity report records how many nets received activity from a file. The checker validates the measurements and their inputs. The flow defines no power budget.
 
+With Calibre xRC, keep the original `RCworst/raw.spef` beside the timing SPEF when resuming. The rail check uses its supply ports as ideal sources, the extracted resistances at 125 °C and constant loads derived from Voltus at 1.08 V. Spectre computes the DC operating point. `voltage.tsv` lists effective supply by instance and `branches.tsv` lists absolute branch currents. Set `RAIL_MIN_VOLTAGE` in volts to enforce an effective supply floor.
+
+The adapter reads the 110 °C DC limits from `RAIL_EM_MANUAL` with `pdftotext`. SPEF omits layer and cut geometry, so the screen compares every branch against the minimum-width metal bound and the single-cut via limit. Exceedances require geometry review. This block-level estimate excludes package impedance, dynamic droop, temperature extrapolation and foundry EM qualification. The Innovus extractor path skips the two rail steps because it supplies signal parasitics only.
+
 To extract from the Innovus routing checkpoint before dummy fill, start a separate run with `RCX_TOOL=Innovus`. When comparing this run with `baseline`, account for both the extraction tool and the presence of dummy fill in the layout.
 
 ```bash
@@ -306,6 +313,8 @@ export RUN_DIR="$PROJECT/runs/baseline"
 cat "$RUN_DIR"/*-checker-signoff/signoff.rpt
 python3 -m json.tool "$RUN_DIR/final/metrics.json"
 ```
+
+A clock or asynchronous reset path is listed separately from an unconstrained data endpoint. The Tempus `review.rpt` lists the affected pins. The checker compares untested pulse-width counts with PrimeTime and reports `REVIEW` while any pulse checks remain unresolved. In that state `signoff_passed` is false. For an independently verified asynchronous reset, `STA_PULSE_WAIVERS` maps an exact `corner:instance/pin` to its review reason. A waiver only applies to that reset pin and the missing endpoint clock diagnosis. The original counts stay visible.
 
 The report marks failed checks with `FAIL` and diagnostic measurements with `INFO`. For a timing failure, identify the corner and check type in the report, then open `setup.rpt` or `hold.rpt` in the corresponding Tempus or PrimeTime step directory. Review `verification.rpt` in the Formality directory for compare points and `activity.rpt` and `power.rpt` in each PrimePower directory for power estimates. Use `resolved.json` to confirm the clock period, PDK and standard cell library used for that run.
 

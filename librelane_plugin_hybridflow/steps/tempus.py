@@ -58,6 +58,36 @@ def timing_metrics(directory, output, corner):
     return {f"{corner}_{key}": value for key, value in metrics.items()}
 
 
+def coverage_review(directory, corner, waivers, metrics):
+    report = (directory / "untested.rpt").read_text()
+    pulses = re.findall(r"^\s*(\S+)\s+.*?\bPulseWidth\s+UNTESTED\s+(.+)$", report, re.M)
+    if len(pulses) != metrics[f"{corner}_pulse_width_untested"]:
+        raise StepError(f"Incomplete pulse-width details for {corner}")
+    paths = (directory / "unconstrained.rpt").read_text()
+    groups = {"clock": 0, "reset": 0, "other": 0}
+    lines = []
+    for line in paths.splitlines():
+        if "Unconstrained Path" not in line:
+            continue
+        _, source, _, endpoint, *_ = line.split()
+        pin = endpoint.rpartition("/")[-1]
+        group = {"CK": "clock", "RN": "reset", "SN": "reset"}.get(pin, "other")
+        groups[group] += 1
+        lines.append(f"{group} {source} -> {endpoint}")
+    pending = 0
+    for pin, cause in pulses:
+        reason = waivers.get(f"{corner}:{pin}", "").strip()
+        if reason and pin.endswith(("/RN", "/SN")) and cause.strip() == "No endpoint clock":
+            lines.append(f"WAIVED {pin} {cause.strip()} | {reason}")
+        else:
+            pending += 1
+            lines.append(f"REVIEW {pin} {cause.strip()}")
+    (directory / "review.rpt").write_text("\n".join(lines) + "\n")
+    metrics[f"{corner}_pulse_width_pending"] = pending
+    for group, count in groups.items():
+        metrics[f"{corner}_unconstrained_{group}"] = count
+
+
 class Tempus(ToolStep):
     inputs = [DF.nl, DF.spef]
     outputs = [DF.sdf]
@@ -77,6 +107,8 @@ class Tempus(ToolStep):
         if "(SPEF-1124)" in output:
             raise StepError(f"Invalid capacitor node in {spef}. See {self.get_log_path()}")
         metrics = timing_metrics(self.directory, output, corner)
+        if "STA_PULSE_WAIVERS" in self.keys:
+            coverage_review(self.directory, corner, self.config["STA_PULSE_WAIVERS"] or {}, metrics)
         sdf = dict(state_in.get(DF.sdf.id) or {})
         sdf[corner] = self.artifact(f"{self.top}.{corner}.sdf")
         return {DF.sdf: sdf}, metrics
@@ -86,7 +118,7 @@ class Tempus(ToolStep):
 class SS(Tempus):
     id = "Tempus.SS"
     name = "Post-Route STA (SS, RCworst)"
-    keys = [*TIMING, "SIGNOFF_SDC_FILE"]
+    keys = [*TIMING, "SIGNOFF_SDC_FILE", "STA_PULSE_WAIVERS"]
     rc_corner = "RCworst"
     corner = "SS"
 
@@ -95,6 +127,6 @@ class SS(Tempus):
 class FF(Tempus):
     id = "Tempus.FF"
     name = "Post-Route STA (FF, RCbest)"
-    keys = [*TIMING, "SIGNOFF_SDC_FILE"]
+    keys = [*TIMING, "SIGNOFF_SDC_FILE", "STA_PULSE_WAIVERS"]
     rc_corner = "RCbest"
     corner = "FF"

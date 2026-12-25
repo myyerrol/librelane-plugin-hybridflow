@@ -5,6 +5,7 @@ for identifier, extension, description in [
     ("enc", "enc.dat.tar.gz", "Innovus design archive"),
     ("ddc", "ddc", "Design Compiler database"),
     ("synth", "v", "Synthesized netlist"),
+    ("rail_power", "rpt", "Voltus instance power"),
     ("svf", "svf", "Formality synthesis guidance"),
 ]:
     DesignFormat(identifier, extension, description).register()

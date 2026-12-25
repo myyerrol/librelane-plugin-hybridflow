@@ -33,6 +33,7 @@ set table [file join $tech captbl captbl ICsprout_55LLULP_StarRC_1P6M_5lc_V1p1]
 set ::env(SS_RC) ${table}_RCworst.captbl
 set ::env(FF_RC) ${table}_RCbest.captbl
 set cal [file join $source_dir ics55-pdk ICsprout_55LLULP1225_1P6M_5Ic_1T4Mc_RDL1_v1p11 Calibre]
+set ::env(RAIL_EM_MANUAL) [file join [file dirname $cal] docs {ZJCX 55nm Design Rule Manual_V1.1.9.pdf}]
 set ::env(DRC) [file join $cal DRC ICsprout_CalDRC_55LLULP1225_REV1_11.drc]
 set ::env(ANT) [file join $cal DRC ICsprout_CalDRC_55LLULP1225_REV1_1.ant]
 set ::env(LVS) [file join $cal LVS ICsprout_CalLVS_55LLULP1225_REV1_1.lvs]
