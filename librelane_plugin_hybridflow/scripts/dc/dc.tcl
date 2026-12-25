@@ -13,6 +13,10 @@ if {[info exists env(VERILOG_DEFINES)]} {
 if {![analyze -format sverilog {*}$options $env(VERILOG_FILES)]} {exit 1}
 if {[info exists env(SYNTH_PARAMETERS)]} {
     elaborate $top -parameters [join $env(SYNTH_PARAMETERS) ,]
+    # DC appends parameter values to the elaborated design name.
+    if {[get_object_name [current_design]] ne $top} {
+        rename_design [current_design] $top
+    }
 } else {
     elaborate $top
 }
@@ -20,7 +24,8 @@ current_design $top
 if {![link]} { exit 1 }
 uniquify
 ungroup -all -flatten
-source impl.sdc
+# An RTL include directory can also contain the original OpenSTA constraints.
+source ./impl.sdc
 set_fix_multiple_port_nets -all -buffer_constants
 check_design > check.rpt
 compile -map_effort high
