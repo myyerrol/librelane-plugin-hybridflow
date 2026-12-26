@@ -101,9 +101,12 @@ def layout_tables(source, metadata, classic):
 
 def decision_tables(evidence):
     failed = sorted(key for key, (status, _) in evidence.checks.items() if status == "FAIL")
+    totals = Counter(status for status, _ in evidence.checks.values())
+    checked = totals["PASS"] + totals["FAIL"] + totals["REVIEW"]
     lines = table("Commercial signoff decision", {
         "Verdict": verdict(evidence.metrics.get("signoff_passed")),
         "Failed signoff checks": evidence.metrics.get("signoff_failure_count"),
+        "Pass rate excluding INFO (%)": round(100 * totals["PASS"] / checked, 2) if checked else None,
         "Failed checker entries": (", ".join(failed) or "None") if evidence.checks else None,
     })
     lines += [
@@ -117,7 +120,6 @@ def decision_tables(evidence):
         counts = Counter(evidence.checks[key][0] for key in keys if key in evidence.checks)
         lines.append(f"| {name} | {recorded} | {sum(counts.values())} | {counts['PASS']} "
                      f"| {counts['FAIL']} | {counts['INFO']} |")
-    totals = Counter(status for status, _ in evidence.checks.values())
     lines += [
         f"| Total | {len(evidence.metrics)} | {len(evidence.checks)} | {totals['PASS']} "
         f"| {totals['FAIL']} | {totals['INFO']} |", "",
@@ -237,7 +239,9 @@ def write_report(snapshot: Path, run: Path | None, *, report: Path | None = None
     evidence = SignoffEvidence(run)
     status = verdict(evidence.metrics.get("signoff_passed"))
     source_link = os.path.relpath(snapshot, report.parent)
-    evidence_link = "./" if run == report.parent else "runs/"
+    evidence_link = "runs/"
+    if run and run.parent.name != "runs":
+        evidence_link = os.path.relpath(run, report.parent) + "/"
     lines = [
         "# Classic vs. CommercialSignoff", "",
         f"**Commercial verdict: {status}**", "",

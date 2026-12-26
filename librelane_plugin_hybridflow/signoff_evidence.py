@@ -364,7 +364,7 @@ def timing_details(directory, corner, appendices):
     appendices[f"{corner} constraint checks"] = timing_constraints(directory)
     appendices[f"{corner} untested checks by pin"] = {
         normalized_message(pins): normalized_message(reason)
-        for pins, reason in re.findall(r"^[ \t]*(.+?)\s+UNTESTED[ \t]+(.+)$", untested, re.M)
+        for pins, reason in sorted(re.findall(r"^[ \t]*(.+?)\s+UNTESTED[ \t]+(.+)$", untested, re.M))
     }
     reasons = Counter(re.findall(r"\bUNTESTED[ \t]+(.+)$", untested, re.M))
     for reason in sorted(reasons):

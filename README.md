@@ -12,7 +12,7 @@ Synopsys · Cadence · Siemens EDA · Yosys · OpenROAD · KLayout · Magic · a
 
 ---
 
-HybridFlow adds four flows to LibreLane. [Commercial](librelane_plugin_hybridflow/flows/commercial.py) takes a Verilog design through simulation, synthesis, physical implementation and signoff. [CommercialSignoff](#check-a-classic-run) checks the final layout of an existing Classic run with Calibre and Tempus. [CommercialSignoffDiff](#compare-two-classic-layouts) compares two layouts using the same commercial adapter. `OpenInCalibre` opens a Commercial GDSII layout in Calibre DESIGNrev with the technology's layer names and colors.
+HybridFlow adds commercial implementation and comparison flows to LibreLane. [Commercial](librelane_plugin_hybridflow/flows/commercial.py) takes a Verilog design through simulation, synthesis, physical implementation and signoff. [CommercialVsClassicSignoff](#check-a-classic-run) verifies one or two completed Classic designs with Calibre and Tempus. `OpenInCalibre` opens a Commercial GDSII layout in Calibre DESIGNrev with the technology's layer names and colors.
 
 The flows use LibreLane's configuration and flow APIs. For an open-source implementation, LibreLane's built-in `Classic` flow uses Yosys, OpenROAD, KLayout and Magic.
 
@@ -181,108 +181,52 @@ librelane --manual-pdk --flow Commercial --force-run-dir "$RESULTS" "$PROJECT/co
 
 ### Check a Classic Run
 
-Select the commercial PDK adapter and cell library that match the layout. In the Bash and YAML examples below, replace `RUN_AAAA-AA-AA_AA-AA-AA` with the exact directory name of a completed Classic run. The plugin uses LibreLane's PDK and logging options.
+Select the commercial adapter and library that match the submitted layout. The plugin extends the LibreLane 3.0.19 command line when discovered. Choose one mode and supply the corresponding source directories. The signoff flow obtains the top module and clock from each Classic run. It reads the original GDSII, powered and unpowered Verilog, SDC, resolved configuration and metrics. Its first step copies those files into the output, verifies their SHA-256 hashes and records them in `inputs.json`.
 
 ```bash
-export CLASSIC_RUN="/path/to/design/runs/RUN_AAAA-AA-AA_AA-AA-AA"
-export SIGNOFF_PARENT="/path/to/reviews"
-python3 -m librelane_plugin_hybridflow --manual-pdk \
-  --signoff-src "$CLASSIC_RUN" --force-run-dir "$SIGNOFF_PARENT"
+export RUN="/path/to/design/runs/RUN_AAAA-AA-AA_AA-AA-AA"
+export RESULTS="$PWD/results"
+mkdir -p "$RESULTS"
+librelane --flow CommercialVsClassicSignoff --manual-pdk \
+  --pdk-root "$PDK_ROOT" --pdk "$PDK" --force-run-dir "$RESULTS" \
+  --ccs-typ single --ccs-src "$RUN"
 ```
 
-`--force-run-dir` selects the parent of the new signoff archive. By default, the parent is `runs/` under the design directory recorded in the Classic configuration. Use `--design-dir` to supply a local design directory when the archived path is unavailable.
+By default the output parent is `runs/` under the archived design directory. When the recorded directory is unavailable, the plugin uses the first source's parent as the design directory. Use `--force-run-dir` to choose an existing output parent outside both inputs. The archive timestamp reflects the start of verification.
 
 ```text
-SIGNOFF_YYYY-MM-DD_HH-MM-SS/
-├── src/
-│   └── RUN_AAAA-AA-AA_AA-AA-AA/
-└── out/
-    ├── runs/
-    │   └── RUN_YYYY-MM-DD_HH-MM-SS/
-    ├── report.md
-    └── report_ai.md
+CCS_YYYY-MM-DD_HH-mm-SS/
+├── out/
+│   ├── 01-classic-import/
+│   ├── ...
+│   └── final/
+├── report.md
+└── report_ai.md
 ```
 
-The signoff archive's timestamp comes from the current check's local start time. Each invocation copies the entire Classic directory under its original name and runs `CommercialSignoff` against the copy. The English report uses a fixed format, relative links and values from the saved verification reports and metrics. Identical measurements produce byte-identical reports. Exit status 2 indicates a failed commercial decision or a flow error. Check `report.md` for the verdict.
-
-The plugin writes `report.md`. An AI agent following [AGENTS.md](AGENTS.md) writes a detailed English review in the adjacent `report_ai.md` after the run, including checks that report violations. The directory examples show both files for agent-assisted runs.
-
-<details>
-<summary>Run CommercialSignoff directly with the LibreLane CLI</summary>
-
-Save this configuration as `$PROJECT/signoff.yaml` in a separate writable design directory.
-
-```yaml
-DESIGN_NAME: spm
-CLASSIC_RUN: /path/to/design/runs/RUN_AAAA-AA-AA_AA-AA-AA
-CLOCK_PORT: clk
-CLOCK_PERIOD: 10
-```
-
-```bash
-librelane --manual-pdk --flow CommercialSignoff --run-tag review-classic \
-  "$PROJECT/signoff.yaml"
-cat "$PROJECT/runs/review-classic/report.md"
-```
-
-The [flow](librelane_plugin_hybridflow/flows/commercial_signoff.py) snapshots `resolved.json`, `final/metrics.json` and the primary GDSII, unpowered and powered Verilog netlists and SDC from `final/{gds,nl,pnl,sdc}/`. The import step records SHA-256 hashes in `inputs.json`. Keep the output directory outside the source run. Calibre checks the submitted geometry directly, including its existing fill.
-
-</details>
-
-<details>
-<summary>Reading the ten signoff steps</summary>
-
-| Steps | Evidence |
-| --- | --- |
-| 01 | Classic input copies and hash manifest |
-| 02–04 | Calibre DRC, antenna, raw LVS against the powered netlist and ERC |
-| 05 | Diagnostic LVS and a list of excluded supply-only FILL and TAP instances with empty library CDL definitions |
-| 06 | Calibre xRC SPEF at RCworst and RCbest after a successful device comparison |
-| 07–08 | Tempus SS and FF timing, parasitic annotation, coverage, untested checks and SDF |
-| 09–10 | Signoff report and the final pass or fail decision |
-
-Tempus uses the archived OpenSTA constraints, including their original clock and I/O values. The importer accepts a declarative subset of `write_sdc` and reports unsupported commands with their line numbers. Review `untested.rpt` and `unconstrained.rpt` alongside the timing summaries.
-
-Raw LVS remains a required check even when the diagnostic CDL matches. A completed check with violations returns a nonzero exit status and records `signoff_passed: false` in `final/metrics.json`. If extraction cannot start because device LVS failed, inspect the two LVS reports before resuming.
-
-</details>
+The commercial checker evaluates Calibre DRC, antenna, raw LVS, ERC, diagnostic device LVS, xRC and Tempus setup and hold at SS and FF. The diagnostic check excludes supply-only physical instances with empty reference definitions. Raw LVS remains mandatory. Tempus uses the archived SDC and rejects unsupported commands with line numbers. A signoff violation returns status 2 and preserves completed measurements. Read the verdict and coverage before interpreting the pass percentage.
 
 ### Compare Two Classic Layouts
 
-Choose two completed Classic runs with distinct directory names. Replace the A and B placeholders with their respective timestamps. Use the same commercial PDK and cell library for both. The plugin preserves the order of the arguments, so a positive difference means that B has a higher value than A.
-
 ```bash
-export CLASSIC_RUN_A="/path/to/design/runs/RUN_AAAA-AA-AA_AA-AA-AA"
-export CLASSIC_RUN_B="/path/to/design/runs/RUN_BBBB-BB-BB_BB-BB-BB"
-export SIGNOFF_PARENT="/path/to/reviews"
-python3 -m librelane_plugin_hybridflow --manual-pdk \
-  --signoff-src-a "$CLASSIC_RUN_A" --signoff-src-b "$CLASSIC_RUN_B" \
-  --force-run-dir "$SIGNOFF_PARENT"
+export RUN_A="/path/to/design/runs/RUN_AAAA-AA-AA_AA-AA-AA"
+export RUN_B="/path/to/design/runs/RUN_BBBB-BB-BB_BB-BB-BB"
+librelane --flow CommercialVsClassicSignoff --manual-pdk \
+  --pdk-root "$PDK_ROOT" --pdk "$PDK" --force-run-dir "$RESULTS" \
+  --ccs-typ double --ccs-src-a "$RUN_A" --ccs-src-b "$RUN_B"
 ```
 
-The [comparison flow](librelane_plugin_hybridflow/flows/commercial_signoff_diff.py) copies both inputs into a new archive named for the local start time. The default parent is the first design's `runs/` directory. Supply `--design-dir` for a relocated design or `--force-run-dir` for a specific archive parent.
+Each layout uses its own final constraints. The flow continues to B after violations on A. The root report aligns the two sets of tables by category and measurement. Numeric differences use B minus A. Missing values appear as N/A. The detailed reports under `out-a/` and `out-b/` link to their respective evidence.
 
 ```text
-SIGNOFF-DIFF_YYYY-MM-DD_HH-MM-SS/
-├── src/
-│   ├── RUN_AAAA-AA-AA_AA-AA-AA/
-│   └── RUN_BBBB-BB-BB_BB-BB-BB/
-└── out/
-    ├── diff-a/
-    │   ├── runs/RUN_YYYY-MM-DD_HH-MM-SS/
-    │   ├── report.md
-    │   └── report_ai.md
-    ├── diff-b/
-    │   ├── runs/RUN_YYYY-MM-DD_HH-MM-SS/
-    │   ├── report.md
-    │   └── report_ai.md
-    ├── report.md
-    └── report_ai.md
+CCS_YYYY-MM-DD_HH-mm-SS/
+├── out-a/
+├── out-b/
+├── report.md
+└── report_ai.md
 ```
 
-Each side runs `CommercialSignoff` with its own archived SDC and produces the standard Classic versus commercial report. The flow continues to B after signoff violations on A. A completed comparison with failed checks exits with status 2.
-
-The English `out/report.md` reads the tables in `diff-a/report.md` and `diff-b/report.md` and aligns measurements by section and name. It shows both values and the difference B minus A for numeric measurements. Missing values appear as `N/A`. An AI agent following [AGENTS.md](AGENTS.md) writes an independent `report_ai.md` beside each layout report and a comparative review in `out/report_ai.md`.
+The reproducible reports come from the recorded evidence. AI agents following [AGENTS.md](AGENTS.md) add the English `report_ai.md` beside each report. The earlier `CommercialSignoff` and `CommercialSignoffDiff` entry points remain available for existing scripts.
 
 ### Stop and Resume a Run
 

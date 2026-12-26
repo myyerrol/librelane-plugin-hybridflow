@@ -2,13 +2,15 @@
 
 ## When to write the analysis
 
-Read these instructions before launching any HybridFlow implementation or comparison. Whenever you run `Commercial`, `CommercialSignoff` or `CommercialSignoffDiff`, creating the English analysis is part of completing the request. Do this automatically after the tools finish, including runs that return a nonzero exit code or report violations. Respect explicit user instructions to skip analysis or limit the work to a code review. A code change alone does not trigger a run.
+Read these instructions before launching any HybridFlow implementation or comparison. Whenever you run `CommercialVsClassicSignoff`, `Commercial`, `CommercialSignoff` or `CommercialSignoffDiff`, creating the English analysis is part of completing the request. Do this automatically after the tools finish, including runs that return a nonzero exit code or report violations. Respect explicit user instructions to skip analysis or limit the work to a code review. A code change alone does not trigger a run.
 
 Use the exact output directory from this invocation. Read the CLI output or the flow's run directory. Avoid guessing from the newest timestamp, which may belong to another job. For each standard report produced by this invocation, write a sibling named `report_ai.md`.
 
 | Invocation | Standard report | Analysis to write |
 | --- | --- | --- |
 | Commercial implementation | `CXX_*/report.md` | `CXX_*/report_ai.md` |
+| Single signoff | `CCS_*/report.md` | `CCS_*/report_ai.md` |
+| Double signoff | `CCS_*/out-{a,b}/report.md` and `CCS_*/report.md` | Each sibling `report_ai.md` |
 | Single archive | `out/report.md` | `out/report_ai.md` |
 | Direct LibreLane single run | `<run>/report.md` | `<run>/report_ai.md` |
 | Comparison, layout A | `out/diff-a/report.md` | `out/diff-a/report_ai.md` |

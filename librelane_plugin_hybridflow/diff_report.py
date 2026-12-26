@@ -1,6 +1,7 @@
 """Join the two published CommercialSignoff reports in command-line order."""
 from dataclasses import dataclass
 from decimal import Decimal
+import os
 from pathlib import Path
 import re
 
@@ -96,10 +97,11 @@ def comparison_table(key, tables, folded):
     return lines
 
 
-def write_diff_report(output: Path, snapshots, runs):
+def write_diff_report(output: Path, snapshots, runs, *, direct=False):
     sides = []
     for label, snapshot, run in zip(("a", "b"), snapshots, runs):
-        path = output / f"diff-{label}" / "report.md"
+        directory = run if direct else output / f"diff-{label}"
+        path = directory / "report.md"
         if not path.exists():
             # A child can stop before LibreLane assigns a run directory.
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -110,14 +112,16 @@ def write_diff_report(output: Path, snapshots, runs):
         sides.append(side)
 
     lines = [
-        "# CommercialSignoffDiff | Layout comparison", "",
+        "# CommercialVsClassicSignoff | Layout comparison" if direct else "# CommercialSignoffDiff | Layout comparison", "",
         f"**Layout A: {sides[0].verdict} · Layout B: {sides[1].verdict}**", "",
         "| Layout | Classic source | Design | Commercial signoff |",
         "| --- | --- | --- | --- |",
     ]
-    for label, side in zip(("A", "B"), sides):
-        lines.append(f"| {label} | [{side.source}](../src/{side.source}/) | {side.design} "
-                     f"| [{side.verdict}](diff-{label.lower()}/report.md) |")
+    for label, side, snapshot, run in zip(("A", "B"), sides, snapshots, runs):
+        source = os.path.relpath(snapshot, output)
+        folder = run.name if direct else f"diff-{label.lower()}"
+        lines.append(f"| {label} | [{side.source}]({source}/) | {side.design} "
+                     f"| [{side.verdict}]({folder}/report.md) |")
     lines += ["", "Numeric differences use B minus A. Density changes are in percentage points. "
               "N/A indicates an unavailable measurement or difference. Each layout uses its own final SDC.", ""]
 

@@ -2,6 +2,10 @@
 __version__ = "0.1.0"
 
 from . import state
-from .flows import Commercial, CommercialSignoff, CommercialSignoffDiff, OpenInCalibre
+from .flows import Commercial, CommercialSignoff, CommercialSignoffDiff, CommercialVsClassicSignoff, OpenInCalibre
 
-__all__ = ["Commercial", "CommercialSignoff", "CommercialSignoffDiff", "OpenInCalibre"]
+from .cli import install
+
+install()
+
+__all__ = ["Commercial", "CommercialVsClassicSignoff", "CommercialSignoff", "CommercialSignoffDiff", "OpenInCalibre"]
