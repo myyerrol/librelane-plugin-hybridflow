@@ -5,6 +5,7 @@ from tempfile import TemporaryDirectory
 
 from librelane.common import Path as File
 from librelane.flows import Flow, FlowError, FlowException, SequentialFlow
+from librelane.logging import info
 from librelane.scripts.odbpy.ioplace_parser import parse
 from librelane.state import DesignFormat, State
 
@@ -12,7 +13,7 @@ from ..scripts.calibre.open_gds import final_gds
 from ..steps import calibre, checker, correlation, dc, innovus, prime, rail, rcx, tempus, vcs, verification, voltus
 from ..steps.variables import STEP_VARIABLES, timing_engines
 from ..commercial_report import write_commercial_report
-from .runs import matches, run_directory, select
+from .runs import check_output_directory, commercial_output, matches, run_directory, select
 
 
 @Flow.factory.register()
@@ -117,20 +118,27 @@ class Commercial(SequentialFlow):
 
     def start(self, with_initial_state=None, tag=None, last_run=False, _force_run_dir=None,
               *, overwrite=False, **kwargs):
-        with run_directory(self.config, tag, last_run, _force_run_dir, overwrite) as directory:
+        info("AI agents: read HybridFlow AGENTS.md before analysis and write report_ai.md beside report.md.")
+        output = commercial_output(self.config, tag, last_run, _force_run_dir)
+        check_output_directory(self.config, output)
+        output.mkdir(parents=True, exist_ok=True)
+        report = (output.parent if output.name == "out" else output) / "report.md"
+        info(f"Commercial output: {output}")
+        with run_directory(self.config, None, False, str(output), overwrite) as directory:
             before = set(directory.glob("[0-9]*-*"))
             state = None
             try:
                 state = super().start(with_initial_state=with_initial_state, tag=directory.name,
-                                      _force_run_dir=_force_run_dir, **kwargs)
+                                      _force_run_dir=str(directory), **kwargs)
             finally:
                 created = set(directory.glob("[0-9]*-*")) - before
                 if created and (directory / "resolved.json").is_file():
-                    write_commercial_report(directory, completed=state is not None)
+                    write_commercial_report(directory, completed=state is not None, report=report)
+                    info(f"Commercial report: {report}")
             if any(path.name.endswith("-checker-signoff") for path in created):
                 if state.metrics.get("signoff_status") == "FAIL":
                     count = state.metrics["signoff_failure_count"]
-                    raise FlowError(f"Failed signoff checks: {count}. See {directory / 'report.md'}")
+                    raise FlowError(f"Failed signoff checks: {count}. See {report}")
             return state
 
 

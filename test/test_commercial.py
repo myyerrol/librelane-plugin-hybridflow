@@ -9,7 +9,7 @@ from unittest.mock import patch
 from librelane import discovered_plugins
 from librelane.flows import Flow, FlowException
 from librelane.steps import Step
-from librelane_plugin_hybridflow.flows.runs import run_directory, select
+from librelane_plugin_hybridflow.flows.runs import commercial_output, run_directory, select
 from librelane_plugin_hybridflow.steps.base import cadence_path
 from librelane_plugin_hybridflow.steps.correlation import path_metrics
 from librelane_plugin_hybridflow.steps.checker import signoff_checks
@@ -39,6 +39,20 @@ class CommercialFlow(unittest.TestCase):
                 os.utime(run, (number, number))
             self.assertEqual(select(config, None, True, None), root / "running")
             self.assertEqual(select(config, None, True, None, require_gds=True), root / "complete")
+
+    def test_archive_and_viewer_share_the_same_output(self):
+        with TemporaryDirectory() as tmp:
+            config = dict(PDK="example", STD_CELL_LIBRARY="svt", DESIGN_NAME="spm",
+                          DESIGN_DIR=tmp, ICS55_ROOT="/pdk", PDK_ROOT="/pdks")
+            output = commercial_output(config, None, False, None)
+            self.assertRegex(output.parent.name, r"^CXX_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$")
+            self.assertEqual(output.name, "out")
+            (output / "final/gds").mkdir(parents=True)
+            (output / "final/gds/spm.gds").write_bytes(b"layout")
+            (output / "resolved.json").write_text(json.dumps(config))
+            self.assertEqual(select(config, None, True, None, require_gds=True), output)
+            self.assertEqual(commercial_output(config, None, False, str(output.parent)), output)
+            self.assertEqual(commercial_output(config, None, True, None), output)
 
     def test_run_directory_selection(self):
         with TemporaryDirectory() as tmp:

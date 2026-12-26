@@ -84,22 +84,33 @@ export PROJECT="/path/to/design"
 
 With `--manual-pdk`, LibreLane uses the local installation at `$PDK_ROOT/$PDK/`. The exported values provide defaults for `--pdk-root` and `--pdk`. Bash expands `$PROJECT` in the configuration file path. For a read-only project, follow [Run Outside the Design Directory](#run-outside-the-design-directory).
 
-Run the full commercial flow with the tag `baseline`. LibreLane saves the resolved configuration, logs and numbered step directories under `$PROJECT/runs/baseline/`. Give later experiments distinct tags to compare their timing and physical verification reports against this run.
+Run the full commercial flow. HybridFlow reserves a timestamped archive at the local start time. The numbered steps, logs, resolved configuration and final design views are in `out/`. The reproducible report lists implementation area, extracted timing, power, signoff decisions and links to each step. The pass percentage counts PASS over PASS + FAIL + REVIEW and excludes informational entries.
 
 ```bash
-librelane --manual-pdk --flow Commercial --run-tag baseline \
+librelane --manual-pdk --flow Commercial \
   "$PROJECT/config.yaml"
 ```
 
-After the flow finishes, use the same tag to open the final GDSII layout in read-only mode. Calibre DESIGNrev loads the layer names, colors and display patterns from the technology files so you can inspect individual layers and routes.
+```text
+CXX_YYYY-MM-DD_HH-mm-SS/
+├── out/
+│   ├── 01-spyglass/
+│   ├── ...
+│   ├── resolved.json
+│   └── final/
+├── report.md
+└── report_ai.md
+```
+
+An AI agent reads [AGENTS.md](AGENTS.md) before the run and writes the optional English engineering analysis after examining the native results. After the flow finishes, use the latest matching archive to open the final GDSII layout in read-only mode. Calibre DESIGNrev loads the layer names, colors and display patterns from the technology files so you can inspect individual layers and routes.
 
 ```bash
-librelane --manual-pdk --flow OpenInCalibre --run-tag baseline "$PROJECT/config.yaml"
+librelane --manual-pdk --flow OpenInCalibre --last-run "$PROJECT/config.yaml"
 ```
 
 ## Usage
 
-The examples use the Bash variables from [Quick Start](#quick-start). By default, LibreLane creates `$PROJECT/runs/RUN_YYYY-MM-DD_HH-MM-SS/`. A named run uses `$PROJECT/runs/<tag>/`. With `OpenInCalibre`, `--last-run` selects the most recently modified matching run that contains a final GDSII file.
+The examples use the Bash variables from [Quick Start](#quick-start). Commercial creates `$PROJECT/runs/CXX_YYYY-MM-DD_HH-mm-SS/` by default. A named run uses `$PROJECT/runs/<tag>/`. With `OpenInCalibre`, `--last-run` selects the most recently modified matching run that contains a final GDSII file.
 
 ```bash
 librelane --manual-pdk --flow OpenInCalibre --last-run "$PROJECT/config.yaml"
@@ -160,13 +171,12 @@ When porting the flow to a new process, provide the [PDK variables](librelane_pl
 
 ### Run Outside the Design Directory
 
-For a read-only design checkout or a shared build workspace, create a dedicated directory for each run. LibreLane 3.0.19 accepts `--force-run-dir` as a hidden CLI option and writes the numbered steps and `final/` directly into that directory. Pass the same path when resuming the flow or opening the layout.
+Use LibreLane's hidden `--force-run-dir` option with an existing output parent. For a fresh Commercial run the plugin creates a new `CXX_*` archive there. Supply an existing archive path to resume or view that exact run. Previous flat run directories also work.
 
 ```bash
-export RUN_DIR="$PWD/results/trial-01"
-mkdir -p "$RUN_DIR"
-librelane --manual-pdk --flow Commercial --force-run-dir "$RUN_DIR" "$PROJECT/config.yaml"
-librelane --manual-pdk --flow OpenInCalibre --force-run-dir "$RUN_DIR" "$PROJECT/config.yaml"
+export RESULTS="$PWD/results"
+mkdir -p "$RESULTS"
+librelane --manual-pdk --flow Commercial --force-run-dir "$RESULTS" "$PROJECT/config.yaml"
 ```
 
 ### Check a Classic Run
@@ -280,7 +290,7 @@ Stop after Design Compiler to review the synthesized netlist before placement an
 
 ```bash
 librelane --manual-pdk --flow Commercial --run-tag review --to DC "$PROJECT/config.yaml"
-cat "$PROJECT"/runs/review/*-dc/qor.rpt
+cat "$PROJECT"/runs/review/out/*-dc/qor.rpt
 ```
 
 Resume with the same tag, PDK, standard cell library and extraction settings. LibreLane loads the latest saved `state_out.json` from that run. Formality checks the mapped netlist against the input RTL before Innovus starts floorplanning.
@@ -353,10 +363,10 @@ The adapter reads the 110 °C DC limits from `RAIL_EM_MANUAL` with `pdftotext`. 
 
 ### Inspect Outputs and Signoff
 
-For the quick-start run, read the signoff report and the combined metrics. For an external run, keep the `RUN_DIR` value you passed to `--force-run-dir` and skip the first line.
+Set `RUN_DIR` to the output printed by Commercial. For example, the named run above uses
 
 ```bash
-export RUN_DIR="$PROJECT/runs/baseline"
+export RUN_DIR="$PROJECT/runs/review/out"
 cat "$RUN_DIR"/*-checker-signoff/signoff.rpt
 python3 -m json.tool "$RUN_DIR/final/metrics.json"
 ```

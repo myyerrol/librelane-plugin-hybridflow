@@ -129,7 +129,7 @@ def native_tables(stages):
     return ["## Physical verification and extraction", "", *lines] if lines else []
 
 
-def evidence_index(run, stages):
+def evidence_index(run, stages, base):
     lines = ["## Evidence index", "", "| Step | State | Native reports and logs |", "| --- | --- | --- |"]
     for name, directory in stages.items():
         files = [path for path in directory.iterdir() if path.is_file() and
@@ -137,10 +137,10 @@ def evidence_index(run, stages):
                   ("lvs.rep", "compile.log", "spectre.log", directory.name.split("-", 1)[1] + ".log"))]
         for pattern in ("*/fmt.log", "*/pdb.log", "*/lvs.rep"):
             files.extend(directory.glob(pattern))
-        links = [f"[{path.relative_to(directory)}]({quote(str(path.relative_to(run)))})"
+        links = [f"[{path.relative_to(directory)}]({quote(str(path.relative_to(base)))})"
                  for path in sorted(files)]
         state = "Completed" if (directory / "state_out.json").is_file() else "Incomplete"
-        lines.append(f"| [{name}]({directory.name}/) | {state} | {' · '.join(links)} |")
+        lines.append(f"| [{name}]({quote(str(directory.relative_to(base)))}/) | {state} | {' · '.join(links)} |")
     if not (run / "final").is_dir():
         return lines
     lines.extend(["", "## Deliverables", ""])
@@ -148,11 +148,12 @@ def evidence_index(run, stages):
     for path in sorted(final.rglob("*")):
         if path.is_file():
             relative = str(path.relative_to(run))
-            lines.append(f"- [{relative}]({quote(relative)})")
+            lines.append(f"- [{relative}]({quote(str(path.relative_to(base)))})")
     return lines
 
 
-def write_commercial_report(run: Path, *, completed: bool):
+def write_commercial_report(run: Path, *, completed: bool, report: Path | None = None):
+    report = report or run / "report.md"
     stages = stage_directories(run)
     config = json.loads((run / "resolved.json").read_text())
     # Older Commercial runs always compared both tools and used Tempus SDF.
@@ -182,6 +183,11 @@ def write_commercial_report(run: Path, *, completed: bool):
              " · ".join(f"{counts[key]} {key}" for key in ("PASS", "FAIL", "REVIEW", "INFO")), "",
              f"Last stage in this run — {last.name}. "
              "Resumed flows may inherit measurements from an earlier checkpoint.", ""]
+    checked = counts["PASS"] + counts["FAIL"] + counts["REVIEW"]
+    if checked and verdict != "INCOMPLETE":
+        lines += [f"Check pass rate: {counts['PASS']}/{checked} ({100 * counts['PASS'] / checked:.2f}%). "
+                  "Each PASS, FAIL or REVIEW decision counts once. INFO is excluded. "
+                  "Release requires all mandatory checks to pass.", ""]
     attention = {key: f"{status} · {value}" for key, (status, value) in decisions.items()
                  if status in ("REVIEW", "FAIL")}
     lines += table("Items requiring attention", attention)
@@ -193,7 +199,7 @@ def write_commercial_report(run: Path, *, completed: bool):
     values = {name: metrics[key] for name, key in summary.items() if key in metrics}
     lines += table("Implementation highlights", {key: round(value, 6) if isinstance(value, float) else value
                                                  for key, value in values.items()})
-    lines += ["## Design configuration", "", "[Resolved inputs](resolved.json)", ""]
+    lines += ["## Design configuration", "", f"[Resolved inputs]({quote(str((run / 'resolved.json').relative_to(report.parent)))})", ""]
     settings = ("DESIGN_NAME", "PDK", "STD_CELL_LIBRARY", "CLOCK_PORT", "CLOCK_PERIOD",
                 "FP_SIZING", "FP_CORE_UTIL", "FP_ASPECT_RATIO", "FP_CORE_MARGINS",
                 "DIE_AREA", "CORE_AREA", "RCX_TOOL", "STA_TOOL", "STA_CORNERS", "RUN_CTS", "RUN_VCS",
@@ -245,7 +251,7 @@ def write_commercial_report(run: Path, *, completed: bool):
                 value = str(value)
             lines.append(f"| {measurement(key)} | {measurement(value)} | {status} |")
         lines.append("")
-    lines += evidence_index(run, stages)
-    temporary = run / ".report.md.tmp"
+    lines += evidence_index(run, stages, report.parent)
+    temporary = report.with_suffix(".md.tmp")
     temporary.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
-    temporary.replace(run / "report.md")
+    temporary.replace(report)
