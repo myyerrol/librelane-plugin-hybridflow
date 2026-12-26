@@ -117,12 +117,14 @@ class Commercial(SequentialFlow):
         )
 
     def start(self, with_initial_state=None, tag=None, last_run=False, _force_run_dir=None,
-              *, overwrite=False, **kwargs):
-        info("AI agents: read HybridFlow AGENTS.md before analysis and write report_ai.md beside report.md.")
-        output = commercial_output(self.config, tag, last_run, _force_run_dir)
+              *, overwrite=False, output=None, **kwargs):
+        standalone = output is None
+        if standalone:
+            info("AI agents: read HybridFlow AGENTS.md before analysis and write report_ai.md beside report.md.")
+            output = commercial_output(self.config, tag, last_run, _force_run_dir)
         check_output_directory(self.config, output)
         output.mkdir(parents=True, exist_ok=True)
-        report = (output.parent if output.name == "out" else output) / "report.md"
+        report = (output.parent if output.name in ("out", "out-b") else output) / "report.md"
         info(f"Commercial output: {output}")
         with run_directory(self.config, None, False, str(output), overwrite) as directory:
             before = set(directory.glob("[0-9]*-*"))
@@ -132,7 +134,7 @@ class Commercial(SequentialFlow):
                                       _force_run_dir=str(directory), **kwargs)
             finally:
                 created = set(directory.glob("[0-9]*-*")) - before
-                if created and (directory / "resolved.json").is_file():
+                if standalone and created and (directory / "resolved.json").is_file():
                     write_commercial_report(directory, completed=state is not None, report=report)
                     info(f"Commercial report: {report}")
             if any(path.name.endswith("-checker-signoff") for path in created):

@@ -12,7 +12,7 @@ Synopsys · Cadence · Siemens EDA · Yosys · OpenROAD · KLayout · Magic · a
 
 ---
 
-HybridFlow adds commercial implementation and comparison flows to LibreLane. [Commercial](librelane_plugin_hybridflow/flows/commercial.py) takes a Verilog design through simulation, synthesis, physical implementation and signoff. [CommercialVsClassicSignoff](#check-a-classic-run) verifies one or two completed Classic designs with Calibre and Tempus. `OpenInCalibre` opens a Commercial GDSII layout in Calibre DESIGNrev with the technology's layer names and colors.
+HybridFlow adds commercial implementation and comparison flows to LibreLane. [Commercial](librelane_plugin_hybridflow/flows/commercial.py) takes a Verilog design through simulation, synthesis, physical implementation and signoff. [CommercialVsClassicSignoff](#check-a-classic-run) verifies one or two completed Classic designs with Calibre and Tempus. [CommercialVsClassicAll](#compare-full-implementations) compares implementation results from the two toolchains. `OpenInCalibre` opens a Commercial GDSII layout in Calibre DESIGNrev with the technology's layer names and colors.
 
 The flows use LibreLane's configuration and flow APIs. For an open-source implementation, LibreLane's built-in `Classic` flow uses Yosys, OpenROAD, KLayout and Magic.
 
@@ -227,6 +227,28 @@ CCS_YYYY-MM-DD_HH-mm-SS/
 ```
 
 The reproducible reports come from the recorded evidence. AI agents following [AGENTS.md](AGENTS.md) add the English `report_ai.md` beside each report. The earlier `CommercialSignoff` and `CommercialSignoffDiff` entry points remain available for existing scripts.
+
+### Compare Full Implementations
+
+Select the commercial adapter with `--pdk-root` and `--pdk`. The open adapter uses `CLASSIC_PDK` and `CLASSIC_PDK_ROOT`, with an optional `CLASSIC_SCL` library. The bundled technology has a default open variant. HybridFlow checks for it in the same PDK root and then under the companion process data tree. Set both variables explicitly to choose a different installation.
+
+```bash
+export CLASSIC_PDK_ROOT="/path/to/open/pdks"
+export CLASSIC_PDK="open_variant"
+librelane --flow CommercialVsClassicAll --manual-pdk \
+  --pdk-root "$PDK_ROOT" --pdk "$PDK" --force-run-dir "$RESULTS" \
+  --cca-typ run-both "$PROJECT/config.yaml"
+```
+
+In `run-both` mode the plugin runs Classic in `out-a/` and Commercial in `out-b/`. Each flow resolves the same project configuration with its own PDK settings. Use `run-cxx` to compare a fresh Commercial implementation in `out/` with an existing Classic run. The project lookup order is `--design-dir`, `PROJECT`, then the archived `DESIGN_DIR`. The project must provide the original RTL and a config.yaml, config.yml, config.json or config.tcl file. The flow checks the top module, clock port and period against the archived settings.
+
+```bash
+librelane --flow CommercialVsClassicAll --manual-pdk \
+  --pdk-root "$PDK_ROOT" --pdk "$PDK" --force-run-dir "$RESULTS" \
+  --cca-typ run-cxx --cca-src "$RUN"
+```
+
+Both modes place `report.md` in the `CCA_YYYY-MM-DD_HH-mm-SS/` archive root. The report compares Classic (A) with Commercial (B) and links to step evidence. Read the recorded corners, geometry, constraints and activity assumptions alongside any differences. Each toolchain checks its own GDS. Use the signoff flow above to evaluate the original Classic layout under commercial rules. An AI agent writes a single `report_ai.md` in the same root.
 
 ### Stop and Resume a Run
 

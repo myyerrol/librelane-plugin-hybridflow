@@ -2,13 +2,14 @@
 
 ## When to write the analysis
 
-Read these instructions before launching any HybridFlow implementation or comparison. Whenever you run `CommercialVsClassicSignoff`, `Commercial`, `CommercialSignoff` or `CommercialSignoffDiff`, creating the English analysis is part of completing the request. Do this automatically after the tools finish, including runs that return a nonzero exit code or report violations. Respect explicit user instructions to skip analysis or limit the work to a code review. A code change alone does not trigger a run.
+Read these instructions before launching any HybridFlow implementation or comparison. Whenever you run `CommercialVsClassicAll`, `CommercialVsClassicSignoff`, `Commercial`, `CommercialSignoff` or `CommercialSignoffDiff`, creating the English analysis is part of completing the request. Do this automatically after the tools finish, including runs that return a nonzero exit code or report violations. Respect explicit user instructions to skip analysis or limit the work to a code review. A code change alone does not trigger a run.
 
 Use the exact output directory from this invocation. Read the CLI output or the flow's run directory. Avoid guessing from the newest timestamp, which may belong to another job. For each standard report produced by this invocation, write a sibling named `report_ai.md`.
 
 | Invocation | Standard report | Analysis to write |
 | --- | --- | --- |
 | Commercial implementation | `CXX_*/report.md` | `CXX_*/report_ai.md` |
+| Implementation comparison | `CCA_*/report.md` | `CCA_*/report_ai.md` |
 | Single signoff | `CCS_*/report.md` | `CCS_*/report_ai.md` |
 | Double signoff | `CCS_*/out-{a,b}/report.md` and `CCS_*/report.md` | Each sibling `report_ai.md` |
 | Single archive | `out/report.md` | `out/report_ai.md` |
@@ -24,6 +25,10 @@ For a comparison, complete both independent layout reviews first, then write the
 Resolve implementation evidence relative to the archive root under `out/`. After a completed `Commercial` implementation through `Checker.Signoff`, write an English `report_ai.md` beside the deterministic run-level `report.md`. Respect explicit requests to skip analysis. Read the report, final metrics, resolved configuration and the relevant native reports. For partial runs, describe the available evidence if a review is requested. Identify any inherited checkpoint data. Keep the review separate from the generated report.
 
 Start with the recorded status and outstanding decisions. Discuss RTL and routed equivalence, area and timing changes across implementation, Calibre results, extraction and annotation coverage, matched and different critical paths, coupled timing and noise margins, power budgets and activity, and the assumptions and limitations of the DC rail screen. Include actual units, view names, remaining gaps and recommended follow-up. Cite relative links to the evidence, verify the numbers and distinguish test limits from design requirements.
+
+## Full implementation comparison
+
+For `CommercialVsClassicAll`, write one review in the archive root. Compare the Classic side in `out-a/` or the read-only archived run against Commercial in `out-b/` or `out/`. Follow the commercial implementation review above. Include mapped and routed area, clock assumptions, differences in buffering, power and view coverage, verification scope and data provenance. Check whether a source relocation or an RTL revision limits the conclusions. Each implementation's verdict applies to its own GDS. A separate commercial check of the Classic GDS requires `CommercialVsClassicSignoff`.
 
 ## Evidence and file handling
 

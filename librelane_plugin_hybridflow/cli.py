@@ -1,6 +1,7 @@
 """Extend the LibreLane 3.0.19 entry point during plugin discovery."""
 from functools import wraps
 import json
+import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -47,7 +48,41 @@ def signoff_command(command, args, kwargs, sources):
         return command(*args, **dict(kwargs, config_files=(config.name,)))
 
 
+def project_config(source, design_dir):
+    try:
+        metadata = classic_metadata(source)
+    except (OSError, ValueError) as exc:
+        raise click.UsageError(str(exc)) from exc
+    location = design_dir or os.getenv("PROJECT") or metadata.get("DESIGN_DIR")
+    if location:
+        for name in ("config.yaml", "config.yml", "config.json", "config.tcl"):
+            path = Path(location) / name
+            if path.is_file():
+                return str(path.resolve())
+    raise click.UsageError("Set PROJECT or --design-dir to the relocated Classic design directory.")
+
+
+def implementation_inputs(mode, source, kwargs):
+    files = kwargs["config_files"]
+    if any(item.startswith("CCA_SRC=") for item in kwargs["config_override_strings"]):
+        raise click.UsageError("Select the Classic input with --cca-src.")
+    if mode == "run-both" and len(files) == 1 and not source:
+        return
+    if mode == "run-cxx" and source and not files:
+        kwargs["config_files"] = (project_config(source, kwargs["design_dir"]),)
+        kwargs["config_override_strings"] = (*kwargs["config_override_strings"], f"CCA_SRC={source}")
+        return
+    raise click.UsageError(
+        "Use --cca-typ run-both with one project configuration or --cca-typ run-cxx with --cca-src."
+    )
+
+
 def hybrid_options(command):
+    @cloup.option_group(
+        "CommercialVsClassicAll",
+        cloup.option("--cca-typ", type=click.Choice(["run-both", "run-cxx"]), help="Choose implementation mode."),
+        cloup.option("--cca-src", type=RUN, help="Archived Classic run for run-cxx."),
+    )
     @cloup.option_group(
         "CommercialVsClassicSignoff",
         cloup.option("--ccs-typ", type=click.Choice(["single", "double"]), help="Check one or two Classic runs."),
@@ -56,9 +91,15 @@ def hybrid_options(command):
         cloup.option("--ccs-src-b", type=RUN, help="Second Classic run for double mode."),
     )
     @wraps(command)
-    def dispatch(*args, ccs_typ, ccs_src, ccs_src_a, ccs_src_b, **kwargs):
+    def dispatch(*args, cca_typ, cca_src, ccs_typ, ccs_src, ccs_src_a, ccs_src_b, **kwargs):
         flow = (kwargs.get("flow_name") or "").lower()
+        if flow == "commercialvsclassicall":
+            implementation_inputs(cca_typ, cca_src, kwargs)
+        elif cca_typ or cca_src:
+            raise click.UsageError("--cca-* options require --flow CommercialVsClassicAll.")
         if flow == SIGNOFF:
+            if any(item.startswith(("CLASSIC_RUN_A=", "CLASSIC_RUN_B=")) for item in kwargs["config_override_strings"]):
+                raise click.UsageError("Select the Classic inputs with --ccs-src options.")
             sources = signoff_inputs(ccs_typ, ccs_src, ccs_src_a, ccs_src_b, kwargs["config_files"])
             return signoff_command(command, args, kwargs, sources)
         if any((ccs_typ, ccs_src, ccs_src_a, ccs_src_b)):

@@ -140,6 +140,8 @@ def evidence_index(run, stages, base):
         links = [f"[{path.relative_to(directory)}]({quote(str(path.relative_to(base)))})"
                  for path in sorted(files)]
         state = "Completed" if (directory / "state_out.json").is_file() else "Incomplete"
+        if directory.is_symlink():
+            state = f"Linked checkpoint · {state}"
         lines.append(f"| [{name}]({quote(str(directory.relative_to(base)))}/) | {state} | {' · '.join(links)} |")
     if not (run / "final").is_dir():
         return lines
@@ -152,15 +154,14 @@ def evidence_index(run, stages, base):
     return lines
 
 
-def write_commercial_report(run: Path, *, completed: bool, report: Path | None = None):
-    report = report or run / "report.md"
+def commercial_markdown(run: Path, *, completed: bool, report: Path) -> str:
     stages = stage_directories(run)
     config = json.loads((run / "resolved.json").read_text())
     # Older Commercial runs always compared both tools and used Tempus SDF.
     if "STA_TOOL" not in config:
         config.update(STA_TOOL="Tempus", RUN_STA_CORRELATION=True)
     if not stages:
-        return
+        return ""
     last = next(reversed(stages.values()))
     state = last / "state_out.json"
     if not state.is_file():
@@ -252,6 +253,14 @@ def write_commercial_report(run: Path, *, completed: bool, report: Path | None =
             lines.append(f"| {measurement(key)} | {measurement(value)} | {status} |")
         lines.append("")
     lines += evidence_index(run, stages, report.parent)
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def write_commercial_report(run: Path, *, completed: bool, report: Path | None = None):
+    report = report or run / "report.md"
+    text = commercial_markdown(run, completed=completed, report=report)
+    if not text:
+        return
     temporary = report.with_suffix(".md.tmp")
-    temporary.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    temporary.write_text(text, encoding="utf-8")
     temporary.replace(report)

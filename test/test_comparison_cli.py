@@ -10,6 +10,7 @@ from librelane.__main__ import cli
 from librelane.config import Config
 from librelane.flows import FlowError
 from librelane_plugin_hybridflow import CommercialSignoff, CommercialVsClassicSignoff
+from librelane_plugin_hybridflow.implementation_report import write_comparison
 
 
 class ComparisonCLI(unittest.TestCase):
@@ -76,3 +77,56 @@ class ComparisonCLI(unittest.TestCase):
         self.assertIn("Layout A: FAIL · Layout B: FAIL", (archive / "report.md").read_text())
         for side in ("out-a", "out-b"):
             self.assertTrue((archive / side / "report.md").is_file())
+
+    def test_full_comparison_requires_one_source_kind(self):
+        config = self.runs[0].parent / "config.yml"
+        config.write_text("DESIGN_NAME: test")
+        src = ["--cca-src", str(self.runs[0])]
+        both = ["--cca-typ", "run-both"]
+        archived = ["--cca-typ", "run-cxx"]
+        base = self.args + ["--flow", "CommercialVsClassicAll"]
+        with patch("librelane.__main__.run") as run:
+            for args in [src, both, archived, [*both, *src], [*both, *src, str(config)],
+                         [*archived, str(config)], [*archived, *src, str(config)],
+                         [*both, str(config), str(config)]]:
+                result = self.runner.invoke(cli, base + args)
+                self.assertEqual(result.exit_code, 2, result.output)
+            run.assert_not_called()
+            for args in [[*both, str(config)], [*archived, *src]]:
+                result = self.runner.invoke(cli, base + args, env={"PROJECT": str(config.parent)})
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(run.call_args.kwargs["config_files"], (str(config),))
+            self.assertIn(f"CCA_SRC={self.runs[0]}", run.call_args.kwargs["config_override_strings"])
+
+    def test_implementation_report_distinguishes_partial_and_inherited_results(self):
+        source, donor = self.runs
+        (source / "final").mkdir()
+        (source / "final/metrics.json").write_text('{"design__die__area": 100}')
+        root = source.parent / "CCA_test"
+        output = root / "out"
+        output.mkdir(parents=True)
+        report = root / "report.md"
+        write_comparison(root, source, output, ["Commercial: stopped"], archived=True)
+        self.assertIn("INCOMPLETE", report.read_text())
+
+        config = dict(DESIGN_NAME="test", STA_CORNERS=["SS", "FF"], STA_TOOL="PrimeTime",
+                      RUN_STA_CORRELATION=False, RUN_VCS=False)
+        (output / "resolved.json").write_text(json.dumps(config))
+        (donor / "config.json").write_text('{"meta": {"step": "PrimeTime.SS"}}')
+        (donor / "state_out.json").write_text('{"metrics": {}}')
+        (output / "01-primetime-ss").symlink_to(donor)
+        checker = output / "02-checker-signoff"
+        checker.mkdir()
+        (checker / "config.json").write_text('{"meta": {"step": "Checker.Signoff"}}')
+        (checker / "signoff.rpt").write_text("REVIEW pulse_width = 1\nOverall REVIEW\n")
+        metrics = dict(floorplan_die_area_um2=90, signoff_status="REVIEW")
+        (checker / "state_out.json").write_text(json.dumps(dict(metrics=metrics)))
+        (output / "final").mkdir()
+        (output / "final/metrics.json").write_text(json.dumps(metrics))
+        write_comparison(root, source, output, [], archived=True)
+        first = report.read_text()
+        self.assertIn("using linked checkpoints · Commercial verdict REVIEW", first)
+        self.assertIn("Inherited commercial evidence** — PrimeTime.SS", first)
+        self.assertIn("| Die area (µm²) | 100 | 90 | -10 |", first)
+        write_comparison(root, source, output, [], archived=True)
+        self.assertEqual(report.read_text(), first)
